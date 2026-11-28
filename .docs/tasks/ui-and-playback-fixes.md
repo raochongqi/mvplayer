@@ -647,21 +647,28 @@ $ (真机) 1700×950 上下布局连续运动素材 → 29.8 更新/秒（首轮
 
 ## §5 收尾
 
-<!-- parent 写。 -->
-
-- 闸口记录：<G1 通过 … G3 第 n 轮可合并>
-- 裁定：<偏离申报 / 越界 / 无>
-- 合并：`<commit>`，`Review: <审核者 uuid，从 §3 标题抄>`
-- 合并后门禁：<绿 / 红 + 处置>
-- 清理：<worktree / 分支 已删，附 list 输出>
-- 遗留：<进队列的编号 + 去向>
+- 闸口记录：
+  - G1 规划：`check-alignment --verify-refs` exit 0（9 条需求可追溯）；用户 2026-11-28T18:58 选定样张 A，`DESIGN.lock` sha256 `1bc5f60b…`。
+  - G3 第 1 轮 需修（P0 2 / P1 4 / P2 4 / P3 4）→ 第 2 轮 需修（0 / 2 / 1 / 3）→ 第 3 轮 需修（0 / 0 / 1 / 2，纯文档）→ 第 4 轮 **可合并**（0 / 0 / 0 / 3）→ 第 5 轮 delta 复审 **可合并**。
+- 裁定：
+  - 偏离申报 2 条，用户 2026-11-28T21:08「这俩都批准了，问题不大」：①历史续播忽略「距结尾 ≤5s」从 0 开始；②「打开视频」底栏合计用文件总大小（不做时长探测）。
+  - 越界申报 1 处：`e510496`（`internal/player/eof_test.go` 加 `//go:build !mpv`，产品代码零改动）落在第 4 轮复审区间之外，已补第 5 轮 delta 复审，结论「不是覆盖缩小，是把 `-tags mpv` 下编不过的测试包变成能编能跑」。
+- 合并：`e7c4034`，`Review: 4fcba16e-d400-4d6c-b4d1-2350e544a7ce`
+- 合并后门禁：绿。main 上跑 `scripts/build-windows-docker.ps1`（容器内 `go vet` 两套 tag + 四包测试 + Windows 交叉编译 `-tags mpv` + PE/依赖校验）exit 0；`git status` 空。
+- 清理：worktree `F:/programing/wt/ui-and-playback-fixes` 与分支 `task/ui-and-playback-fixes` 已删；owner 先清掉 `.dsh-tmp/ui-and-playback-fixes/` 下 136.6 MiB 过程产物并 `docker rm -f mvplayer-dev`，`.docs/` 留存件全部保留。
+  清理后 `git worktree list` 只有 `F:/programing/mvplayer  e7c4034 [main]`。
+- 遗留（进队列，均不阻塞）：
+  1. 生产 mpv 引擎的结尾/重放**没有自动测试**（P3）——补一条 `cgo && mpv` + `MVPLAYER_SAMPLE` 门控用例，或把真机结尾重放列为合并后必验收项。
+  2. 引擎 `Close` 后无 `closed` 守卫，快照里的 player 可能被再调一次（`760c9ca` 既有形态）——建议独立小任务给 `Position/Paused/Ended/RenderFrame` 加零值返回。
+  3. 证据图里 `✕` 显示为菱形：测试驱动字体 NotoSansSC-VF 缺 U+2715，真机正常，无需修。
+  4. UI-SPEC §5 的「已从 12:34 继续」3 秒提示未做（既有旧债，不在本轮 6 条内）。
 
 ### 交接块（parent 换人/上下文耗尽时接这五行）
 
 ```
-停在：<G2 第 3 步 / G3 待复审>
-已批：<设计锁 hash 与批准时间>
-未做：<下一步动作，一条命令>
-勿动：<本任务禁区>
+停在：已完成并合入 main（e7c4034）；未推送，等用户指令
+已批：DESIGN.lock sha256 1bc5f60b…（2026-11-28T18:58，样张 A 居中浮层）
+未做：git push origin main（用户明确发话才做）
+勿动：internal/player/engine_mpv.go 的 cgo 指令（#cgo !windows pkg-config: mpv）
 文档：.docs/tasks/ui-and-playback-fixes.md §0–§5
 ```

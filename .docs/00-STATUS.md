@@ -5,7 +5,7 @@
 | 任务 | 级别 | 状态 | 文档 |
 |---|---|---|---|
 | tech-stack-research | T3 | 已完成并合入 main（`86d053e`）；已推送（`760c9ca`，CI 两作业全绿）；真机剩余验证见下 | `.docs/tasks/tech-stack-research.md` |
-| ui-and-playback-fixes | T3（分两期走 T2，用户要求一次做完） | 已合并 main；**未推送**；用户已真机点过本轮 6 项，剩余验证见下 | `.docs/tasks/ui-and-playback-fixes.md` |
+| ui-and-playback-fixes | T3（分两期走 T2，用户要求一次做完） | 已合并 main（`e7c4034`，`Review: 4fcba16e…`）；**未推送**；用户已真机点过本轮 6 项，剩余验证见下 | `.docs/tasks/ui-and-playback-fixes.md` |
 
 ## 项目概况
 
