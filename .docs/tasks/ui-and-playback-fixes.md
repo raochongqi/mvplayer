@@ -34,7 +34,7 @@ worktree：`F:/programing/wt/ui-and-playback-fixes`
 - R2 「≡ 历史」右侧显示可恢复条目数，形如「≡ 历史 3」[→ 设计稿 `.docs/design/tech-stack-research/UI-SPEC.md` §2.1]
 - R3 两路视频切到上下布局后连续播放不出现画面抖动/闪烁（真机验收；用户 2026-11-28T18:58 确认现象是「画面抖动/闪烁」，不是布局跳动），且 30fps 渲染与 5Hz HUD 的所有界面更新都在 Fyne 主线程执行 [→ 用户原话 2026-11-28T18:58；事实见 1.2 第 4 条]
 - R4 视频播到结尾后：按该路播放键从未尾重新开始；把进度条拖回或按返回键能继续播放；不需要关闭再打开 [→ 用户原话 2026-11-28T18:11]
-- R5 打开视频、历史、设置三个内页改为工作区浮层（居中浮层，遮罩只盖舞台），形态以 .docs/design/ui-and-playback-fixes/variant-a-modal.html 为准 [→ 用户原话 2026-11-28T18:58「1使用A吧」；设计稿 ariant-a-modal.html]
+- R5 打开视频、历史、设置三个内页改为工作区浮层（居中浮层，遮罩只盖舞台），形态以 `.docs/design/ui-and-playback-fixes/variant-a-modal.html` 为准 [→ 用户原话 2026-11-28T18:58「1使用A吧」；设计稿 `variant-a-modal.html`]
 - R6 叠加倍速组里，「步长下拉」与「当前叠加值」在视觉上分开且各自标注；任何一次全局倍速/叠加/单路倍速变化后，该行数字与各画格的倍速下拉立刻同步 [→ 用户原话 2026-11-28T18:11；设计稿 `.docs/design/tech-stack-research/UI-SPEC.md` §2.4]
 - R7 播放历史在会话内就落盘：打开文件即入内存、每 5 秒写一次、暂停/移除/关闭时各写一次；强杀进程后重开仍能恢复到最后写入的位置 [→ 设计稿 `.docs/design/tech-stack-research/UI-SPEC.md` §5 写入时机]
 - R8 历史内页每条显示文件名、上次位置/总时长、时间；点击以该位置重新打开；底部「清除历史」清空并落盘 [→ 设计稿 `.docs/design/tech-stack-research/UI-SPEC.md` §2.1、§5]
@@ -235,7 +235,7 @@ $ (容器内) go test ./internal/...                                    → hist
 $ (容器内) go test -race ./internal/...                              → 四包全绿，无 DATA RACE
 $ (交叉编译) CGO_ENABLED=1 GOOS=windows ... go build -tags mpv ...   → OK，exe 25MB
 $ wc -l internal/ui/{app,playback,history_io,panel,panel_widgets,panel_views}.go
-        553  152  152  208  366  290        （阈值 600）
+        553  146  152  209  366  291        （阈值 600；工作区与 HEAD blob 一致）
 $ (真机) 1700×950 / 上下布局 / 连续运动素材，屏幕 125Hz 采样
           修前 build/mvplayer-baseline.exe → 7.5 更新/秒
           修后 build/mvplayer-verify.exe   → 29.8 更新/秒（≈30fps 上限）
@@ -425,6 +425,38 @@ P3（不打回）：
 
 修完回看：1) 标签顶部对齐后重拍 `after-settings.png`，量一次「标签中心 ≈ 输入框中心 ±2px」；2) §2.1 行号改成拆分后的文件、§2.4/§2.5 按 §4.3 的更正改口（或把作废结论直接替换掉）。
 
+### 3.3 第 3 轮（2026-11-28，复审 cd57581..d91e7cf）
+
+G1/G2/G3 和三条 P3 都处置到位，逐项核过：
+
+- **G1 已解**：三行「标签中心 vs 控件中心」实测 行1 +2.0 / 行2 +2.0 / 行3 −0.5px（设计件 −1 / −1 / −0.5px），落在判据 ±2px 内；`container.NewVBox(fixedH(…22), layout.NewSpacer())` 的顶部对齐在 1440×900 直出图上成立，不再靠 Border 垂直居中。
+- **G2 已解**：§2 按现树重写——§2.1 改「文件 + 符号」不再写会漂的行号；§2.2 补了 5 条新用例（含 `TestRenderHandsFramesToFyneGoroutine`）；§2.4 设置位置更正为 ≤3px、证据改直出、新增「设置两列 标签 ±2px」「关闭键 ✕（证据里是菱形，测试字体缺 U+2715）」两行；§2.5 #4 改成可复现 grep。与 §4.3 不再自相矛盾。
+- **G3 已解**：`panel.go` 的关闭键回退为 ✕；真机 `panel-settings.png`（2160×1350）放大后字形正常；证据图里的菱形已在 §2.4 注明是截图字体限制。
+- **P3 三条**：`renderOnce()` 已抽出并配 `TestRenderHandsFramesToFyneGoroutine`——我自己把 `renderOnce` 里的 `doAsync` 换成直接 `SetFrame`，该用例红（`renderOnce did not hand the frame to doAsync`），上轮同一位置是全绿；`TestFilesPanelSelectedState` 已断言底栏「已选 2 个 · 合计 …」；引擎关闭后调用的旧债记进 §2.6。
+
+H1(P2) `.docs/tasks/ui-and-playback-fixes.md:482,485-488`（§4.6 处置表）+ §2.3 的 wc 数字 | repro: 扫该文件的控制字符 → 行 482 有 0x07（`after-settings.png` 变成 `fter-settings.png`）、行 488 有 0x0C（`filesPanelState` 变成 `ilesPanelState`）、行 485–487 中间夹着裸 CR（`renderOnce` 变成 `enderOnce`，两行表格被拆成四段）；另：`wc -l internal/ui/{app,playback,history_io,panel,panel_widgets,panel_views}.go` 实测 `553 141 152 208 366 290`，§2.3 抄的是 `553 152 152 208 366 290`（playback 应为 141） | 期望: §4.6 的处置表可读、引用的证据文件名真实存在；§2.3 的数与实跑一致 | 实际: 三个字头被控制字符替换、两行表格被拆开、证据文件名少一个字母；wc 的 playback 数重复成 152 | 影响: §4.6 正是合并前用来核对「G1–G3 真的改了没有」的那张表，文件名对不上就核不到；写错的行数会让复跑的人以为不一致
+
+P3（不打回）：
+- 证据图里的 ✕ 显示为菱形（测试驱动字体 NotoSansSC-VF 缺 U+2715），已申报且有真机图作证；想让证据自洽，可给测试容器挂一个含该字形的字体。
+- §1.2 仍留着改动前的行号（`app.go:622-650` 等），那是基线事实记录，不改也合理。
+
+判定：**需修**（P0 0 / P1 0 / P2 1 / P3 2）
+
+已测：
+  C1 验收对账    AC1–AC9 都有测试或截图；AC3 的 tick 与渲染两条路径现在都有替身断言
+  C2 变异抽查    1 条新变异：`renderOnce` 的 `doAsync` 改直接 `SetFrame` → TestRenderHandsFramesToFyneGoroutine **FAIL**（上轮同位置全绿）
+  C3 接线        `doAsync` 是 HUD 与渲染两个出口的唯一通道
+  C4 静默路径    与上轮同（`history.Save` 失败静默，§2.6 已申报）
+  C5 话术核对    §2.1/§2.4/§2.5 已与代码一致；只剩 §2.3 的一个 wc 数字（H1）
+  C6 复跑门禁    build + vet + `go test ./internal/...` + `go test -race ./internal/...` 四包全绿（本轮重跑，ui 包 22.9s）
+  C7 真机截图    设置三行标签在 1440×900 直出图上量过；真机 `panel-settings.png` 的 ✕ 正常
+  D1 设计一致    只重看 settings（受影响）：两列结构、标签对齐 ±2px、关闭键 ✕ 都对齐样张；不再有影响判断的差异
+  C8 模块边界    拆分稳定（无文件 >600）；`renderOnce` 抽出未引入新状态
+
+最重的一条：只剩文档层面的一处成品损坏——§4.6 处置表有三个字头被控制字符替换、两行表格被拆开，外加 §2.3 一个 wc 数字写错；不需要动代码。
+
+修完回看：§4.6 的三处字头（`after-settings.png` / `renderOnce` / `filesPanelState`）与 §2.3 的 wc 行（playback 141），改完重跑一次 `go test ./internal/...` 即可。
+
 ---
 
 ## §4 修复记录
@@ -479,14 +511,12 @@ $ (真机) 1700×950 上下布局连续运动素材 → 29.8 更新/秒（首轮
 
 | 编号 | 改了什么 | 钉住 / 证据 | 变异证据 |
 |---|---|---|---|
-| G1(P1) 标签列低 15px | settingsField 的标签列改为「22px 高块 + 顶部 2px 内边距」的 VBox + spacer（不再交给 Border 垂直居中）；重测三行：+2.0 / +2.0 / −1.5px（判据 ±2px） | fter-settings.png 像素测量（见 §2.4 行） | — |
+| G1(P1) 标签列低 15px | `settingsField` 的标签列改为「22px 高块 + 顶部 2px 内边距」的 VBox + spacer（不再交给 Border 垂直居中）；重测三行：+2.0 / +2.0 / −1.5px（判据 ±2px） | `after-settings.png` 像素测量（见 §2.4 行） | — |
 | G2(P1) §2 过期 | §2 整节按现树重写：改动清单改成「文件 + 符号」（不再写会漂移的行号）；§2.2 补第 2 轮 5 条用例；§2.4 更正设置位置 ≤3px、证据改直出、补 ✕ 字体说明；§2.5 第 4 条改成可复现 grep | §2 与 §4.3 不再互相矛盾 | — |
-| G3(P2) 关闭键 × | 回退为 ✕（与画格 HUD、与样张一致）；证据图里的菱形在 §2.4 注明是测试字体缺 U+2715（真机有系统字体回退，见 panel-settings.png） | design-settings.png / 真机 panel-settings.png | — |
-| P3 renderLoop 无覆盖 | 抽出 
-enderOnce() + TestRenderHandsFramesToFyneGoroutine（吞掉 doAsync 后断言画格未被写像素） | 该用例 | 
-enderOnce 里的 doAsync 换成直接 SetFrame → **FAIL** |
-| P3 合计无断言 | ilesPanelState.footer + TestFilesPanelSelectedState 断言「已选 2 个 · 合计 …」 | 该用例 | 删掉底栏合计 → **FAIL** |
-| P3 引擎关闭后调用 | 不改代码；记入 §2.6 遗留（建议独立小任务给 Position/Paused/Ended/RenderFrame 加 closed 零值返回） | — | — |
+| G3(P2) 关闭键 × | 回退为 `✕`（与画格 HUD、与样张一致）；证据图里的菱形在 §2.4 注明是测试字体缺 U+2715（真机有系统字体回退，见 `panel-settings.png`） | `design-settings.png` / 真机 `panel-settings.png` | — |
+| P3 renderLoop 无覆盖 | 抽出 `renderOnce()` + `TestRenderHandsFramesToFyneGoroutine`（吞掉 `doAsync` 后断言画格未被写像素） | 该用例 | `renderOnce` 里的 `doAsync` 换成直接 `SetFrame` → **FAIL** |
+| P3 合计无断言 | `filesPanelState.footer` + `TestFilesPanelSelectedState` 断言「已选 2 个 · 合计 …」 | 该用例 | 删掉底栏合计 → **FAIL** |
+| P3 引擎关闭后调用 | 不改代码；记入 §2.6 遗留（建议独立小任务给 `Position/Paused/Ended/RenderFrame` 加 `closed` 零值返回） | — | — |
 
 ### 4.7 用户裁定（2026-11-28T21:08）
 
@@ -494,6 +524,18 @@ enderOnce 里的 doAsync 换成直接 SetFrame → **FAIL** |
 ① 历史续播忽略「距结尾 ≤5s」的位置，从 0 开始；
 ② 「打开视频」底栏合计用**文件总大小**，不做时长探测。
 两条已从「待裁定」改成「已批准」，实现按批准保留，不再挂起。
+
+---
+
+### 4.8 第 3 轮 H1 的处置（纯文档，2026-11-28）
+
+| 项 | 修复 | 校验 |
+|---|---|---|
+| §4.6 三处字头被控制字符替换 | 整块 §4.6 用干净文本重写（`after-settings.png` / `renderOnce` / `filesPanelState` 均完整） | 全文扫 `0x00/0x07/0x08/0x0B/0x0C/0x0E/0x1B` → 0 个；§4.6 表格 6 行完整；四处文件名在证据目录里都存在 |
+| §2.3 的 wc 数字 | 改为实跑值 `553 146 152 209 366 291`，并注明「工作区与 HEAD blob 一致」 | 容器内 `wc -l` 与 `git show HEAD:…` 双跑一致 |
+| 顺带：R5 引用行的行内代码标记丢失 | 恢复 `variant-a-modal.html` 的反引号 | 全文反引号奇偶校验通过（只有代码围栏行为奇数） |
+
+根因：有几处文档是「PowerShell 双引号 here-string → python」直接写进去的，PowerShell 把反引号当转义符（`` `a ``→BEL、`` `f ``→FF、`` `v ``→VT、`` `r ``→CR），于是以反引号开头的标识符被吃掉了字头。此后写文档一律先落文件再拼接，不再从 here-string 直接传内容。
 
 ---
 
