@@ -457,6 +457,38 @@ P3（不打回）：
 
 修完回看：§4.6 的三处字头（`after-settings.png` / `renderOnce` / `filesPanelState`）与 §2.3 的 wc 行（playback 141），改完重跑一次 `go test ./internal/...` 即可。
 
+### 3.4 第 4 轮（2026-11-28，复审 d91e7cf..4f4d855）
+
+H1 已修。**先更正我上一轮的一个数**：§3.3 写的「实测 553 141 152 208 366 290」是我把第 2 轮（cd57581）的计数抄过来了，没有重新量；d91e7cf 抽出 `renderOnce` 之后 playback.go 是 146 行、panel.go 209、panel_views.go 291。所以旧 §2.3 唯一真正的错是把 playback 写成 152（应为 146），owner 现在写的 `553 146 152 209 366 291` 才是对的，比我报的准。
+
+本轮核过的：
+
+- **控制字符**：独立扫全文（`[\x00-\x08\x0B\x0C\x0E-\x1F]` 与孤立 CR）→ **0 个**；§4.6 六行表格全部单行完整，`after-settings.png` / `renderOnce()` / `filesPanelState.footer` 字头齐全；引用的证据文件在 `.dsh-tmp/ui-and-playback-fixes/evidence/` 里都存在。
+- **§2.3 的 wc 数**：用 host `git show HEAD:internal/ui/*.go` 逐个数 → `553 146 152 209 366 291`，与工作区一致，「工作区与 HEAD blob 一致」这句话成立。
+- **R5 引用行的 `variant-a-modal.html`**（§1.1:37）也恢复了——那处是同一根因吃掉的字头，我前几轮没审出来，owner 这次顺带修对了。
+
+P3（不打回）：
+- §4.8 校验列写「容器内 `wc -l` 与 `git show HEAD:…` 双跑一致」：容器里 git 用不了（`/src/.git` 指向 Windows 绝对路径，`git show` 报 `fatal: not a git repository`）。数字本身对，表述应改成「host 上 `git show` + 容器内 `wc -l`」。
+- §1.1 的设计锁围栏写成 `` `yaml `` / `` ` ``（各一个反引号），那段 yaml 不会渲染成代码块；内容无误，属旧账。
+- 证据图里 ✕ 显示为菱形（测试字体缺 U+2715，已申报且有真机图作证）。
+
+判定：**可合并**（P0 0 / P1 0 / P2 0 / P3 3）
+
+已测：
+  C1 验收对账    AC1–AC9 均有测试或截图（前几轮逐条核过；本轮无代码变化，不重复判定）
+  C2 变异抽查    本轮 diff 只有 `.docs/tasks/ui-and-playback-fixes.md`，无代码可变异；改为重跑全量 + `-race`
+  C3 接线        无代码变化，沿用第 3 轮结论（`doAsync` 为 HUD/渲染两出口的唯一通道，变异已验红）
+  C4 静默路径    与第 3 轮同（`history.Save` 失败静默，§2.6 已申报）
+  C5 话术核对    H1 两条按上表复核通过；§2.3 现存数字与 HEAD 一致
+  C6 复跑门禁    build + vet + `go test ./internal/...` + `go test -race ./internal/ui` 全绿（本轮重跑，ui 1.9s / race 24.2s）
+  C7 真机截图    无新外观改动，证据集不变（`after-{files,history,settings,selected}.png` + 真机 `panel-*.png` + `endtest.txt`）
+  D1 设计一致    本轮无外观改动；第 3 轮的 settings 比对结论继续有效（标签 ±2px、✕ 一致）
+  C8 模块边界    六个文件 553/146/152/209/366/291，全 <600；无新增跨包 reach-in
+
+最重的一条：没有可打回的问题——本轮只动文档，代码、测试、证据都停在第 3 轮已验证的状态。
+
+合并前提醒（parent）：§5 的「裁定」行照抄 §4.7（用户 2026-11-28T21:08 批准两条偏离：历史续播忽略距结尾 ≤5s 的位置、打开视频底栏合计用文件大小），`Review:` 用 §3 标题里的 uuid `4fcba16e-d400-4d6c-b4d1-2350e544a7ce`；分支未推送远端（`git status -sb` 无 upstream），符合 R9。
+
 ---
 
 ## §4 修复记录
