@@ -489,6 +489,55 @@ P3（不打回）：
 
 合并前提醒（parent）：§5 的「裁定」行照抄 §4.7（用户 2026-11-28T21:08 批准两条偏离：历史续播忽略距结尾 ≤5s 的位置、打开视频底栏合计用文件大小），`Review:` 用 §3 标题里的 uuid `4fcba16e-d400-4d6c-b4d1-2350e544a7ce`；分支未推送远端（`git status -sb` 无 upstream），符合 R9。
 
+### 3.5 第 5 轮（2026-11-28，复审 4f4d855..e510496，含文档 90fcb0a）
+
+本轮只有两处：文档记录（90fcb0a 落盘第 4 轮结论）+ `eof_test.go` 加 `//go:build !mpv`（e510496）。先回答 owner 点名的问题。
+
+**问：`eof_test.go` 加 `!mpv` 之后，`-tags mpv` 构建下播放器结尾/重放还有没有测试覆盖？**
+**答：没有自动测试。** 逐条核过：
+
+- `internal/player` 里断言 `Ended()` 与结尾重放的**只有** `eof_test.go`（`TestStubEndIsReachedAtDuration` / `TestStubPlayAfterEndRestarts` / `TestStubSeekBackAfterEndKeepsPlayingFromThere` / `TestStubPositionClampsToDuration` / `TestControllerPlayAllKeepsFinishedPanesReplayable`），它现在是 `!mpv`。
+- `player_test.go` 里的 `fake.Ended()` 只是实现接口，**没有任何用例断言它**；`render_test.go`（`cgo && mpv`）只测 RenderFrame。
+- `internal/ui/realmpv_test.go`（`cgo && mpv`）要 `MVPLAYER_SAMPLE` 才跑，且只验「帧进了画格」，不碰 Ended / Play-at-end。
+- 所以生产路径（mpv `Engine` 的 `keep-open` / `eof-reached` / 结尾 seek 0）现在只靠**真机手测**：`evidence/endtest.txt`（pos=4967/5000 paused ended=true → 重放 1500 → 回拖 1732）。`engine_mpv.go` 自 901201a 起零改动（`git diff --stat 901201a..HEAD -- internal/player/` 只有 eof_test.go 两行），那份手测证据仍对应当前代码。
+
+**属于「覆盖被缩小」还是「本来就不存在」？**
+**本来就不存在；而且比「不存在」更糟——改动前 `-tags mpv` 下的测试包根本编不过。** 实跑证据：
+
+```
+# 把 eof_test.go 的 tag 去掉（= 4f4d855 的状态），用真 mpv 头文件做 Windows 交叉 vet：
+$ CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
+  CGO_CFLAGS="-I/src/third_party/mpv/include" CGO_LDFLAGS="-L/src/third_party/mpv -lmpv" \
+  go vet -tags mpv ./internal/player
+  vet: internal/player/eof_test.go:9:29: undefined: stub
+# 同一状态的更轻复现（CGO 关掉即可，不必等 libmpv）：
+$ CGO_ENABLED=0 go vet -tags mpv ./internal/player   → vet: … undefined: stub
+$ CGO_ENABLED=0 go test -tags mpv ./internal/player  → build failed（undefined: stubDuration ×6）
+# 加回 tag（= HEAD）：
+$ (同上 Windows 交叉) go vet -tags mpv ./internal/...            → rc=0
+$ CGO_ENABLED=0 go vet -tags mpv ./internal/player               → rc=0
+$ CGO_ENABLED=0 go vet ./internal/...                            → rc=0
+```
+
+原因在构建约束上：`engine_stub.go` 是 `!mpv`，mpv 构建里连 `stub` 类型都不存在，所以 `eof_test.go` 断言的对象在 mpv 下**不可能被测**——把它排除不是把覆盖变小，而是把「mpv 下整个 player 测试包 build failed」改成「能编、能跑」；被排除的用例测的是 stub 引擎，本来就不属于 mpv 实现。
+
+**合并判定里怎么记账**：
+- **不算回归、不算「覆盖被缩小」，不改变判定**：e510496 让项目门禁（`ci.yml:30`、`scripts/docker/build-windows.sh:101-103` 的 `go vet ./... && go vet -tags mpv ./...`）从红转绿，是修复而不是风险动作。
+- 记 **P3 + 进 §5 遗留**：生产 mpv 引擎的结尾/重放没有自动测试。建议后续加一条 `cgo && mpv` + `MVPLAYER_SAMPLE` 门控的结尾用例（照 `realmpv_test.go` 的样子），或明确把「真机 `endtest.txt`」写成合并后的必验收项。
+- **同时记我自己的漏**：第 1–4 轮我只跑了默认 tag 集的 `go vet`/`go test`，没跑 `-tags mpv` 那套——项目门禁本来就是两套 tag（`ci.yml:30`）。这次是打包脚本先发现的；本轮我已把 `-tags mpv` 的 Windows 交叉 vet 补跑过（`./internal/...` rc=0）。
+
+另外核过（本轮 delta）：
+- `90fcb0a` 只把我 §3.4 落盘，内容无改动；全文控制字符再扫 = 0，孤立 CR = 0。
+- §4.9 的「只动测试文件构建标签，产品代码零改动」属实：`git diff 4f4d855..HEAD -- internal/` 只有那两行。
+- `build/mvplayer.exe`、`third_party/mpv/*` 未被 git 跟踪（`git ls-files build third_party` 为空），符合「仓库只提交文本」。
+- 默认 tag 集门禁重跑：`go test ./internal/...` 四包全绿。
+
+判定：**可合并**（P0 0 / P1 0 / P2 0；新增 P3 1，沿用 P3 3）
+
+最重的一条：mpv 引擎的结尾/重放没有自动测试——这是既有缺口，不是本轮造成的；本轮改动只是让 `-tags mpv` 下的测试包重新可编可跑。
+
+合并前提醒（parent）：§5「遗留」请加两行——① mpv 引擎 EOF/重放补 `MVPLAYER_SAMPLE` 门控用例，或把真机 `endtest.txt` 写成必验收项；② 证据图里 ✕ 菱形（第 4 轮 P3）。裁定照抄 §4.7；`Review: 4fcba16e-d400-4d6c-b4d1-2350e544a7ce`。
+
 ---
 
 ## §4 修复记录
@@ -580,6 +629,19 @@ $ (真机) 1700×950 上下布局连续运动素材 → 29.8 更新/秒（首轮
 - 复跑：`go vet ./internal/...` OK；`go vet -tags mpv ./internal/player/` OK；打包脚本 exit 0，容器内 `go vet`（两套 tag）+ `go test ./...` 四包全绿。
 - 产物：`build/mvplayer.exe`（24.5 MiB）+ `build/libmpv-2.dll`（116.1 MiB），PE 魔数 `MZ`；真机冒烟启动 6 秒：进程存活、窗口句柄非 0、退出干净。
 - 说明：这一处是复审区间（`4f4d855`）之外的新改动，仅影响测试在 `-tags mpv` 下的可见性，供 parent 判断是否需要追加复审。
+
+---
+
+### 4.10 第 5 轮结论的记账（2026-11-28）
+
+| 项 | 记账方式 |
+|---|---|
+| `eof_test.go` 加 `//go:build !mpv`（`e510496`） | **不算回归、不算「测试覆盖被缩小」**：mpv 构建下 `stub` 类型本就不存在，被排除的 5 条用例断言的是 stub 引擎；这处改动把 `-tags mpv` 下「整个 player 测试包编不过」变成「能编能跑」，项目门禁（`ci.yml` 的两套 tag）由红转绿 |
+| 生产 mpv 引擎的结尾/重放**没有自动测试** | 记 **P3 + §5 遗留，不阻塞合并**：后续补一条 `cgo && mpv` + `MVPLAYER_SAMPLE` 门控的结尾用例（照 `internal/ui/realmpv_test.go` 的写法），或把真机 `evidence/endtest.txt` 写成合并后的**必验收项**。本轮按用户指示不补测试 |
+| 证据图里 ✕ 显示为菱形 | 沿用 P3：测试驱动字体（NotoSansSC-VF）缺 U+2715，§2.4 已注明；真机 GL 渲染正常 |
+| 用户裁定 | 照抄 §4.7（近结尾从 0 开始；合计用文件总大小），合并时由 parent 落进 §5 |
+
+> 本轮没有代码改动；`engine_mpv.go` 自 `901201a` 起零改动，真机 `endtest.txt` 的证据仍对应当前代码。
 
 ---
 
