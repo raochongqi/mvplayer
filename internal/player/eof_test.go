@@ -1,3 +1,5 @@
+//go:build !mpv
+
 package player
 
 import "testing"

@@ -571,6 +571,18 @@ $ (真机) 1700×950 上下布局连续运动素材 → 29.8 更新/秒（首轮
 
 ---
 
+### 4.9 收尾前的打包修复（2026-11-28，第 4 轮判「可合并」之后）
+
+按 parent 要求用 `scripts/build-windows-docker.ps1`（默认带 `go vet` 两套 tag + 单测）出 Windows 包时，脚本在 `go vet -tags mpv ./...` 处失败：
+`internal/player/eof_test.go` 引用的是只在 `!mpv` 下编译的 `stub` 类型。
+
+- 改法：给 `eof_test.go` 加 `//go:build !mpv`（**只动测试文件的构建标签，产品代码零改动**）。
+- 复跑：`go vet ./internal/...` OK；`go vet -tags mpv ./internal/player/` OK；打包脚本 exit 0，容器内 `go vet`（两套 tag）+ `go test ./...` 四包全绿。
+- 产物：`build/mvplayer.exe`（24.5 MiB）+ `build/libmpv-2.dll`（116.1 MiB），PE 魔数 `MZ`；真机冒烟启动 6 秒：进程存活、窗口句柄非 0、退出干净。
+- 说明：这一处是复审区间（`4f4d855`）之外的新改动，仅影响测试在 `-tags mpv` 下的可见性，供 parent 判断是否需要追加复审。
+
+---
+
 ## §5 收尾
 
 <!-- parent 写。 -->
