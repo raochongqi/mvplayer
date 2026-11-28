@@ -13,6 +13,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 
 	"mvplayer/internal/history"
@@ -57,6 +58,20 @@ type App struct {
 	// list, the settings snapshot and the history store.
 	mu     sync.RWMutex
 	active []renderPane
+
+	// holdMu guards the held-arrow repeat: dir is -1 for ← and +1 for →, ticks
+	// counts the jumps issued by the current hold, stop closes the repeat loop.
+	// holdDelay is holdEvery in production; tests shorten it. holdEnabled is
+	// false when the driver cannot report key-up (Fyne's test canvas).
+	holdMu      sync.Mutex
+	holdDir     int64
+	holdTicks   int
+	holdStop    chan struct{}
+	holdDelay   time.Duration
+	holdEnabled bool
+	// onRepeat, when set, runs after every repeat jump. Tests use it to count
+	// the cadence without reading player state from another goroutine.
+	onRepeat func(dir int64)
 }
 
 func New(a fyne.App, w fyne.Window, histPath string) *App {
@@ -73,6 +88,7 @@ func New(a fyne.App, w fyne.Window, histPath string) *App {
 		layoutBtns:  map[layout.Layout]*layoutButton{},
 		stop:        make(chan struct{}),
 		factory:     player.NewDefault,
+		holdDelay:   holdEvery,
 	}
 	if s, err := history.Load(histPath); err == nil {
 		app.hist = s
@@ -104,6 +120,11 @@ func New(a fyne.App, w fyne.Window, histPath string) *App {
 	w.SetContent(app.root)
 	w.SetOnDropped(app.onDropped)
 	w.Canvas().SetOnTypedKey(app.onKey)
+	if c, ok := w.Canvas().(desktop.Canvas); ok {
+		c.SetOnKeyUp(app.onKeyUp)
+		app.holdEnabled = true
+	}
+	a.Lifecycle().SetOnExitedForeground(app.stopHold)
 	w.SetCloseIntercept(func() {
 		app.persistHistory()
 		w.Close()
@@ -468,14 +489,21 @@ func (a *App) showHistory() { a.panel.showHistory() }
 
 func (a *App) onKey(ev *fyne.KeyEvent) {
 	switch ev.Name {
+	case fyne.KeyLeft:
+		a.holdSeek(-1)
+		return
+	case fyne.KeyRight:
+		a.holdSeek(1)
+		return
+	}
+	// Any other key ends a held-arrow repeat; it is the user's way out when a
+	// lost key-up left the repeat running.
+	a.stopHold()
+	switch ev.Name {
 	case fyne.KeyEscape:
 		a.panel.hide()
 	case fyne.KeySpace:
 		a.toggleAll()
-	case fyne.KeyLeft:
-		a.seekAll(-10_000)
-	case fyne.KeyRight:
-		a.seekAll(10_000)
 	case fyne.Key1, fyne.Key2, fyne.Key3, fyne.Key4, fyne.Key5, fyne.Key6, fyne.Key7:
 		idx := int(ev.Name[len(ev.Name)-1] - '1')
 		if idx >= 0 && idx < len(layout.All) {
@@ -533,6 +561,7 @@ func (a *App) applySettings(next Settings) {
 }
 
 func (a *App) Stop() {
+	a.stopHold()
 	a.stopOnce.Do(func() { close(a.stop) })
 }
 

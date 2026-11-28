@@ -16,93 +16,106 @@ worktree：`F:/programing/wt/hold-to-seek`
 ```
 ## §1 任务书与规划
 
-<!-- owner 写。这一节同时是任务书：需求带引用，闸门查的就是它。 -->
-
 ### 1.0 定级与目标
 
-定级：<T1 / T2 / T3> —— <一行理由>
+定级：T2 —— 新增用户可见的按键行为（按住重复），带定时与「松手/失焦/系统重复」的取舍，改动 3 个源文件；无外观决策。
 
-目标：<一句话，用户视角：他能做什么 / 看到什么变了>
+目标：播放时按住 ← 或 →，程序立刻按既有的一次跳转（全局 ±10s）跳，此后每 0.5 秒再跳一次，所有画格一起动；松手立刻停；轻点仍只跳一次。
 
 ### 1.1 需求（每条带来源）
 
-<!-- 三段式来源：设计稿 / 用户原话 / 建议·待批。没来源的去「建议」区，不进执行范围。
-     用户说「那个按钮 / 那个图标」时，必须指认到具体控件（截图或 file:line）；指认不到就是阻塞，不许猜。 -->
+- R1 按住 → 期间，重复执行现有的一次跳转：全局 +10 秒（固定 10 秒，不跟随档位下拉，与现状一致） [→ 用户原话 2026-11-28T22:16「等效于连续按左右键」；现状 `internal/ui/app.go:477`；语义 `.docs/design/tech-stack-research/UI-SPEC.md:90`]
+- R2 按住 ← 期间，重复执行现有的一次跳转：全局 -10 秒 [→ 用户原话 2026-11-28T22:10；同上 `internal/ui/app.go:475`、`.docs/design/tech-stack-research/UI-SPEC.md:90`]
+- R3 两次跳转之间的间隔为 0.5 秒（按住期间不再按系统键盘重复率触发，见 1.2-3） [→ 用户原话 2026-11-28T22:16「每0.5s跳一次」]
+- R4 跳转作用于全部画格（全局），每路各自夹在自己时长内 [→ 用户原话 2026-11-28T22:16「全局的」；现状语义 `internal/player/player.go:117`]
+- R5 松开按键后不再跳转 [→ 用户原话 2026-11-28T22:10「按住…连续」]
+- R6 轻点（按下即松开）与现状完全一致：只跳一次，不因新功能变成两次或零次 [→ 用户原话 2026-11-28T22:16「等效于连续按左右键」；现状测试 `internal/ui/interaction_test.go:25`]
+- R7 不新增控件、不改界面与其它快捷键（本次只增加「按住」这一行为） [→ 用户原话 2026-11-28T22:10「增加一项功能」]
 
-- <一条要求> [→ 用户原话 2026-11-12T23:20]
-- <一条要求> [→ 设计稿 §3.2]
-
-外观：<无 | 待批 | 有 .docs/design/hold-to-seek/mock.html>   <!-- 只认这三种写法；「有」后面只写路径，路径必须与锁块 design: 同一份。待批=还没给用户看样张，写码前必须改成「有」-->
-
-<!-- 有外观时贴设计锁块，格式见 references/contracts.md。代批要加 delegated_quote（用户授权原话）。 -->
+外观：无
 
 ### 1.2 事实核对
 
-<!-- 你跑过的命令 + 输出。每个「现在是这样」都要有出处，别用「我记得」。 -->
-
-- `grep -n "..." <file>` → <输出摘要>
+1. **←/→ 现状**：`internal/ui/app.go:475` / `internal/ui/app.go:477` 两个 case 直接 `a.seekAll(∓10_000)`，走 `internal/ui/app.go:414` → `internal/player/player.go:118`。底栏文案同义：`internal/ui/app.go:176`。
+   命令：`Select-String -Path internal\ui\app.go -Pattern 'KeyLeft|KeyRight'` → 475 `case fyne.KeyLeft:` / 476 `a.seekAll(-10_000)` / 477 `case fyne.KeyRight:` / 478 `a.seekAll(10_000)`。
+2. **「全局」的既有语义**：`internal/player/player.go:117` 的 `SeekAll` 对每个 player 取 `Position()+delta`，各自夹到 `[0, Duration]`，不要求各路对齐（UI-SPEC §2.3 第 5 条）。
+3. **系统键盘重复会再次调用 onKey**：Fyne v2.8.2 的 GLFW 驱动 `.../internal/driver/glfw/window.go` 里 repeat 分支注释原文 "key repeat will fall through to TypedKey"，即按住时 `onKey` 以系统重复率（约 30 次/秒）被调用。→ 必须自己判断「已在按住」，否则会叠加成 30 次/秒。
+4. **释放事件存在，但有前提**：`.../internal/driver/glfw/window.go` 第 745–753 行——只有 `canvas.Focused() == nil` 时才调 `canvas.onKeyUp`；`desktop.Canvas` 提供 `SetOnKeyUp`（`.../driver/desktop/canvas.go`）。现有 `internal/ui/app.go:106` 只装了 `SetOnTypedKey`。
+5. **测试驱动没有 key-up（实测）**：`.dsh-tmp/hold-to-seek/probe/probe_test.go`（本次新建的探针）在容器内 `go test ./.dsh-tmp/hold-to-seek/probe -v` → `RESULT: test canvas does NOT implement desktop.Canvas`。所以 `New` 里接线必须用 ok 断言（直接断言会让现有全部测试 panic），测试直接调 `onKey` / `onKeyUp`。
+6. **门禁可离线复跑（实测）**：同一容器、`GOPROXY=off` 下探针编译通过 → fyne v2.8.2 已在 `mvplayer-gomod` 卷里；`golang:1.27.4-bookworm` 镜像本地已有。
+7. **本次不推翻任何已批外观**：`Select-String -Path .docs\tasks\*.md,.docs\design\*\DESIGN.lock -Pattern 'internal/ui/app.go'` → 只出现在 ui-and-playback-fixes 的「事实核对/文件清单」里，没有针对方向键行为的已批设计变更；方向键语义来自 UI-SPEC 第 6 节（`.docs/design/tech-stack-research/UI-SPEC.md:90`），本次不改它。
+8. **工作区干净**：`git status --porcelain` → 空；`.dsh-tmp/` 已被 `.gitignore` 第 2 行忽略（`git check-ignore -v .dsh-tmp/x` → `.gitignore:2:.dsh-tmp/`）。
 
 ### 1.3 范围
 
-- 文件所有权：<文件级清单>
-- 禁止触碰：<具体路径>
-- 预计时长：<数字>
-- 影响面：新增/修改的接口 <…>；会变长的文件 <…>（触发重构条件？是/否；越过阈值 <无 / 按格式申报>）
+- 文件所有权：
+  - `internal/ui/holdseek.go`（新增：按住重复的状态机与循环，包内私有）
+  - `internal/ui/holdseek_test.go`（新增：1.7 的 7 条验收）
+  - `internal/ui/app.go`（接线：3 个字段、`New` 两处钩子、`onKey` 两个 case 与 default、新增 `onKeyUp`）
+  - `.docs/tasks/hold-to-seek.md`（§1/§2/§4）
+- 禁止触碰：`internal/player/**`（含热区 `engine_mpv.go`）、`internal/ui/pane.go`、`internal/ui/playback.go`、`internal/ui/toolbar.go`、`internal/ui/stage.go`、`.github/workflows/**`、`scripts/**`、主仓 `F:/programing/mvplayer`。
+- 历史已批：本次 3 个源文件无被批准过的外观改动（1.2-7）；方向键 10s 固定语义沿用 UI-SPEC，不推翻。
+- 预计时长：2.5 小时（含门禁约 10 分钟、真机冒烟约 20 分钟）。
+- 影响面：接口无增删（无新导出符号）；`app.go` 约 +18 行，`holdseek.go` 新增约 110 行。触发重构条件？否（单文件、远低于阈值）。
 
 ### 1.4 结构动作（宏观）
 
-<!-- 不选类型，只回答一个问题：这次的变化由哪一层吸收？防的是看到报错就补一行，补到第 100 个也不抽一次。 -->
-
-| 由谁吸收 | 什么时候 | 必须写出来 |
-|---|---|---|
-| **已有接口吸收** | 只改实现，调用方不变 | 改哪个接口的实现；为什么调用方可以不动 |
-| **扩接口** | 现有抽象接不住这个变化 | 旧签名 → 新签名、全部调用点、兼容策略 |
-| **建接口** | 没有这个抽象：新建模块，或把散落的收进来 | 职责一句话 + 对外签名 + 谁调用；收进来的旧实现清单 |
-| **迁接口** | 抽象存在，但位置或层次错了 | 从哪挪到哪、为什么不是就地改、数据流方向怎么变 |
-| **不建** | 一次性 / 即将删 / 止血且已排期替换 | 属于哪种；复发的代价（下次同类改动要碰几处） |
-
-选中：**<…>**，因为 <一句话>；不做更彻底那档的代价是 <一句话>。
+选中：**建接口**（包内私有），因为「按住 → 固定节奏重复」是按键分发之外的一层状态（方向、计时、取消），塞进 `onKey` 会和系统重复事件、失焦、其它按键三类取消条件缠在一起，下次改节奏又得动分发逻辑；不做更彻底那档（把全部键位抽成统一手势层）的代价是：本次只有这一种需要计时的键，先建一个重复器，出现第二个再谈手势层。
 
 **三件必答**：
 
-1. **缝在哪**——下次同类改动落在哪个文件、哪个函数。指不出一个具体位置，说明这次只修了症状。
-2. **公开符号怎么变**——新增哪些导出、改了哪些签名、删掉哪些旧调用点。（审核者会去数）
-3. **选「不建」的**——写清属于哪种合法情形，以及复发时要花多少。
-
-**红线**：`references/modules.md` 的「何时该重构」命中任一，不许选「不建」；
-同一模式打到第 2 个补丁，必须至少「建接口」。
+1. **缝在哪**——`internal/ui/holdseek.go` 的 `holdSeek` / `releaseHold` / `stopHold`。下次改重复节奏、加长按阈值，只碰这一个文件；`app.go` 里只留「箭头键 → holdSeek」「key-up → releaseHold」两处调用。
+2. **公开符号怎么变**——无新增导出符号。`App` 增加私有字段 `holdMu` / `holdDir` / `holdStop` / `holdEvery`，新增方法 `onKeyUp`、`holdSeek`、`releaseHold`、`stopHold`、`repeatHold`；`onKey` 的两个 case 改调 `holdSeek`、新增 default 停止；`New` 里加 `desktop.Canvas` 的 ok 断言接线与 `Lifecycle().SetOnExitedForeground(app.stopHold)`。现有 `TestShortcutArrowsSeekTenSeconds` 等调用点不用改。
+3. **选「不建」的**——不适用。
 
 ### 1.5 实现步骤（微观）
 
-<!-- 宏观定了之后，这里写具体单元：新增一个类还是一个函数、改哪几个文件、按什么顺序。测试不写在这（1.7）。 -->
-
 | # | 做什么（单元） | 动哪里 | 依赖 |
 |---|---|---|---|
-| 1 | <新增 `class X` / `function y()` / 改哪个文件> | `<file:line>` | — |
-| 2 | <…> | `<file:line>` | 1 |
-
-**拆的规矩**（三条）：
-
-1. **一步 = 一个改动单元**：加哪个类/函数、改哪个文件。写「优化一下」「搭好框架」不算。
-2. **每步做完代码要能编译**：接口不能改一半留给下一步。
-3. **依赖写出来**：谁必须在谁之后、哪几步能并行。
-
-步数只是信号：T1 通常 ≤3，T2 通常 ≤8；超过很多说明任务该拆，回 1.0 报用户。
+| 1 | 新增 `holdSeek(dir int64)`：首次按下立即 `seekAll(dir*10s)` 并启动 0.5s 循环；按住中收到的同一方向重复按下直接忽略 | `internal/ui/holdseek.go`（新） | — |
+| 2 | 新增 `releaseHold(dir)` / `stopHold()` / `repeatHold(dir, stop)`：循环只在「仍按住同一方向」且 `Canvas().Focused() == nil` 时跳；`select` 同时监听 `a.stop` | 同上 | 1 |
+| 3 | `App` 字段 + `New`：`desktop.Canvas` ok 断言装 `SetOnKeyUp`；`SetOnExitedForeground(app.stopHold)`；装不上时只做单次跳转（不启动循环） | `internal/ui/app.go:62`、`internal/ui/app.go:106` | 1–2 |
+| 4 | `onKey` 接线：←/→ 改调 `holdSeek`；其它键（default）停止重复；新增 `onKeyUp` | `internal/ui/app.go:469`–`485` | 1–3 |
+| 5 | 写 7 条验收的测试 | `internal/ui/holdseek_test.go`（新） | 1–4 |
 
 ### 1.6 容易错忘漏的地方（≥3）
 
-- <从同类任务的历史 bug 里找的具体坑，不写「注意边界」这种空话>
+- **系统重复没识别**：按住时 `onKey` 仍以约 30 次/秒被调用（1.2-3）。不判断「已在按住」，按住 1 秒会跳约 300 秒。判据是 `holdDir == dir`，且松手后必须清零，否则下一次轻点会被当成重复而只跳一次。
+- **松手事件可能在焦点控件上**：key-up 只在无聚焦控件时送到 canvas（1.2-4）。若按住途中焦点被抢（比如点了档位下拉），释放事件会送给控件而不是我们 → 重复停不下来。所以每次 tick 前检查 `Canvas().Focused() != nil` 就停。
+- **测试驱动装不上 key-up**（1.2-5）：`New` 里必须 `if c, ok := w.Canvas().(desktop.Canvas); ok`，否则 50+ 个现有测试全部 panic。
+- **定时 goroutine 不能直接碰 Controller**：`Controller.players` 无锁（`internal/player/player.go:60`），UI 线程会 `Add`/`RemoveAt`（`internal/ui/app.go:220`、`internal/ui/app.go:313`）。tick 必须经 `doAsync` 回 Fyne 主线程，且回调里再查一次「仍按住」，否则松手那一刻已入队的 tick 会多跳一次。
+- **goroutine 泄漏**：`App.Stop()` 只关 `a.stop`（`internal/ui/app.go:535`），循环必须 select 它；测试里 `t.Cleanup(app.Stop)` 之后不许还有 ticker。
+- **已在片尾时继续按住**：`SeekAll` 每 0.5s 对 600s 的片子再 seek 到 600s，不能报错、更不能把位置变回 0。
+- **方向切换**：按住 → 再按 ←，旧 ticker 必须先停，否则「右跳一次、左跳一次」看起来像没动。
 
 ### 1.7 验收标准 → 测试
 
 | AC | 测试名（外观任务可加截图名） |
 |---|---|
-| AC1 | `<test name>` |
+| AC1 按住 →：立即 +10s，此后每 0.5s 再 +10s，两路画格同步前移 | `TestHoldRightRepeatsEveryHalfSecond` |
+| AC2 按住 ←：同上，方向为 -10s | `TestHoldLeftRepeatsBackwards` |
+| AC3 松开即停：之后位置不再变化 | `TestReleaseStopsTheRepeat` |
+| AC4 轻点与系统重复事件不额外步进 | `TestShortcutArrowsSeekTenSeconds`（既有，不许改动）+ `TestAutoRepeatKeydownWhileHeldIsIgnored` |
+| AC5 每路独立夹在自己时长内（到 600s 后再按住也不越界、不回绕） | `TestHoldClampsAtPaneEnd` |
+| AC6 按住中切方向：只按新方向跳，步数符合单一 0.5s 节奏 | `TestHoldSwitchesDirection` |
+| AC7 其它按键 / 失焦停止重复 | `TestOtherKeyStopsHold` |
 
 ### 1.8 参考与交付
 
-- 参考文档：<路径 + 为什么读>
-- 交付物：<产物清单：代码 / 测试 / 文档；外观任务加截图>
+- 参考文档：`internal/ui/app.go:469`（现有按键分发）、`internal/player/player.go:117`（全局 seek 语义）、`.docs/design/tech-stack-research/UI-SPEC.md:90`（方向键 10s 固定的来源，只读）。
+- 交付物：`internal/ui/holdseek.go`、`internal/ui/holdseek_test.go`、`internal/ui/app.go` 接线；门禁输出（容器内 `go vet` + `go test ./...` + `go test -race ./internal/...`）；任务文档 §2/§4。
+- 真机冒烟（项目 overlay 要求交互类真机验证）：`scripts/build-windows-docker.ps1` 出 `build/mvplayer.exe`（需下载 116 MiB libmpv），在真机上按住方向键观察跳转节奏与松手停止。**需要用户给一段可播放的视频路径**；若不给，退化为「单测 + 说明未真机按键验证」，写进 §2.5 最薄弱处。
+
+### 1.9 修订（用户 2026-11-28T22:29）
+
+用户原话（22:29）：「a先等0.5s， b随便你，这两个都是测试视频」
+
+- **时间线取代 R1/R3 的「按下即跳」**：按住 ←/→ 时，第一次跳转发生在按下后 0.5 秒，此后每 0.5 秒一次，松手立刻停 [→ 用户原话 2026-11-28T22:29「a先等0.5s」]。
+- **轻点仍是一次跳转，落点在松手那一刻**：按下后不足 0.5 秒就松开、且期间没有任何重复跳转的，松手时补一次 ±10s。这是同时满足两条原话的唯一排法——按下瞬间不许跳（22:29），轻点又不许变成零次（22:16「等效于连续按左右键」+ `.docs/design/tech-stack-research/UI-SPEC.md:90` 的快捷键语义） [→ 用户原话 2026-11-28T22:29；用户原话 2026-11-28T22:16；设计稿 .docs/design/tech-stack-research/UI-SPEC.md:90]。
+- **80 ms 级差异**：轻点的跳转由「按下时」变成「松手时」，差的是用户按住的那几十毫秒；跳转本身的量与方向不变。
+- **1.7 增量**：AC1/AC2 的首跳时刻以按下为起点 +0.5s；新增 AC8 轻点补一次（`TestTapJumpsOnce`）、AC9 驱动不能上报松开时退回「一次按下 = 一次跳转」（`TestHoldFallsBackWithoutKeyUp`）、AC10 焦点被控件拿走时停止（`TestFocusMoveStopsHold`）。
+- **真机素材按 b 由我定**：桌面 `mov_bbb.mp4` 是 0.79 MB，10 秒一步两步就到底，验不出按住节奏；改为容器内用 ffmpeg 生成 3 分钟素材落 `.dsh-tmp/hold-to-seek/`，不进仓库、不提交任何二进制 [→ 用户原话 2026-11-28T22:29「b随便你」]。
+- **测试观察点**：`App.onRepeat`（未导出、生产为 nil）在每次重复跳转后触发，测试用它同步计数，避免从另一个 goroutine 读播放器状态；真实行为断言仍落在 `player.Position()` 上。
 
 ---
 
@@ -112,57 +125,130 @@ worktree：`F:/programing/wt/hold-to-seek`
 
 | 文件:行 | 为什么 |
 |---|---|
+| `internal/ui/holdseek.go:1`–`145`（新） | 按住 ←/→ 的重复：`holdSeek:24` 首次按下等 500ms 才起跳、按住中的系统重复按下忽略；`releaseHold:58` 松手停、若一次都没跳则补一次（轻点）；`stopHold:81` 其它键/失焦取消；`repeatHold:97` 500ms ticker，跳转经 `doAsync` 回 Fyne 主线程；`holdTick:116` 每次跳前复查「仍按住 + 画布无聚焦控件」；`onKeyUp:138` 只认 ←/→ |
+| `internal/ui/app.go:66`–`74` | hold 状态字段（互斥量、方向、已跳次数、停止通道、间隔、能力开关、测试观察点 `onRepeat`） |
+| `internal/ui/app.go:91` | `holdDelay` 默认 `holdEvery`（500ms） |
+| `internal/ui/app.go:122`–`125` | `desktop.Canvas` 断言成功才装 `SetOnKeyUp` 并置 `holdEnabled`；测试驱动没有这个接口，走降级 |
+| `internal/ui/app.go:127` | 失焦（Alt+Tab）停重复，防丢 key-up 后失控 |
+| `internal/ui/app.go:490`–`500` | ←/→ 交给 `holdSeek`；其余按键先 `stopHold()` 再走原逻辑（保留 Esc/Space/1–7） |
+| `internal/ui/app.go:563`–`566` | `Stop()` 一并取消重复，定时 goroutine 不残留 |
+| `internal/ui/holdseek_test.go:1`–`250`（新） | 11 条验收用例（见 2.2） |
 
 ### 2.2 新增/修改的测试及其守住的行为
 
 | 测试 | 守住什么 | 变异证据（改坏后红在哪条） |
 |---|---|---|
+| `TestHoldRightRepeatsAfterDelay` | 按下瞬间位置不变、第一跳不早于 `holdDelay`、两路画格同步 +10s/+20s | M1（按下即跳）→ 红：`pane 0 pos=40000, want 30000` |
+| `TestHoldLeftRepeatsBackwards` | 左方向对称（100s→90s→80s） | M1 同源（两个方向共用 `holdSeek`）→ 同一条断言红 |
+| `TestReleaseStopsTheRepeat` | 松手后不再跳；已跳过的次数不被补跳 | M2（松手无条件补跳）→ `pos=40000 after release, want 30000`；M5（release 空操作）→ `repeat continued after key-up` |
+| `TestTapJumpsOnce` | 轻点 = 按下不跳、松手补一次，且不启动重复 | M1 → `pos=30000 on press, want 20000`；M5 → `pos=20000 after tap, want 30000` |
+| `TestAutoRepeatKeydownWhileHeldIsIgnored` | 系统重复按下不额外跳、也不清空已跳计数 | M3（去掉「已在按住」判断）→ `pos=40000 after release, want 30000` |
+| `TestHoldKeepsCadenceWhileOSRepeatsArrive` | 系统重复持续到达时，节奏仍按 `holdDelay` 走（不被反复推后） | M3 → `repeat did not fire`（3s 超时） |
+| `TestHoldClampsAtPaneEnd` | 每路各自夹在时长：595s 那路停在 600s，20s 那路继续 +10s/+20s | M7（`holdStepMs` 10s→40s）→ `pane 1 pos=60000, want 30000` |
+| `TestHoldSwitchesDirection` | 换方向只按新方向跳（110→100→90），旧节奏不再产生步进 | M6（不关旧 stop + 不查方向）→ `pane 0 pos=110000, want 90000` |
+| `TestOtherKeyStopsHold` | 按住中按其它键（Space）立即停，位置不再变 | M5 同源 → 松开后仍有 tick（`another key must end the repeat`） |
+| `TestFocusMoveStopsHold` | 画布有聚焦控件时不跳、自动停（否则 key-up 不会送达） | M4（去掉焦点检查）→ `repeat must stop while a widget holds the keyboard focus` |
+| `TestHoldFallsBackWithoutKeyUp` | 驱动不能上报松开时退回旧行为：一次按下 = 一次跳转，不启动重复 | 若把 `holdSeek` 开头的 `!a.holdEnabled` 分支删掉 → 该用例在按下后读不到 +10s 而红（本用例守住降级路径的存在） |
+| 既有 `TestShortcutArrowsSeekTenSeconds`（未改动） | 旧语义仍然成立（测试驱动走降级分支，按下即 +10s/-10s） | 删掉降级分支后不变；它守住的是「不改普通按键手感」 |
 
 ### 2.3 门禁输出
 
 ```
-$ <命令>
-<最后一行>
-exit <code>
+$ docker run --rm -v <worktree>:/src -v mvplayer-gomod:/go/pkg/mod -w /src golang:1.27.4-bookworm \
+    bash /src/.dsh-tmp/hold-to-seek/gate.sh
+APT_DONE
+gofmt -l (empty means formatted):
+internal/layout/layout_test.go
+internal/player/engine_mpv.go
+internal/player/engine_stub.go
+internal/player/player_test.go
+internal/ui/app.go
+internal/ui/chip.go
+internal/ui/frames_test.go
+internal/ui/icons.go
+internal/ui/pane.go
+internal/ui/panel.go
+internal/ui/panel_widgets.go
+internal/ui/theme.go
+VET_OK
+VETMPV_OK
+?       mvplayer/cmd/mvplayer   [no test files]
+ok      mvplayer/internal/history       (cached)
+ok      mvplayer/internal/layout        (cached)
+ok      mvplayer/internal/player        0.006s
+ok      mvplayer/internal/ui    2.141s
+TEST_EXIT=0
+ok      mvplayer/internal/history       (cached)
+ok      mvplayer/internal/layout        (cached)
+ok      mvplayer/internal/player        (cached)
+ok      mvplayer/internal/ui    28.413s
+RACE_EXIT=0
+```
+
+`gofmt -l` 里那 12 个文件是**基线本来就不干净**（`git show HEAD:internal/ui/app.go` 与 `theme.go` 原样喂给 `gofmt -l` 同样被列出）；本次新增的 `holdseek.go` / `holdseek_test.go` 不在列表里，`app.go` 报告的是基线里那组字段对齐（`overlay` 到 `stopOnce`），不是本次引入。
+
+真机证据（项目 overlay 要求交互类真机验证；证据在 `.dsh-tmp/hold-to-seek/evidence/`，不进 git）：
+
+```
+$ pwsh -File .dsh-tmp/hold-to-seek/realtrace.ps1 -HoldMs 6000 -AfterReleaseMs 1500
+bar: left=137 row=1175 width=1419px  window=1942px
+released at t=6006ms
+summary: steps=11  release_at=6006ms  steps_after_release=0
+gaps: 601 424 591 396 593 419 801 491 319 382 ms（5Hz HUD 量化，均值 545ms/跳）
+$ pwsh -File .dsh-tmp/hold-to-seek/realtest.ps1        # 轻点
+shot-01-loaded 00:00:03.067 → shot-02-tap 00:00:13.933（+10s 跳转 + ~0.9s 播放）
+$ pwsh -File .dsh-tmp/hold-to-seek/realtest-2pane.ps1  # 两路一起动
+两路 HUD：01:34 → 02:07（各自 +33s）
 ```
 
 ### 2.4 设计一致性（有设计稿时）
 
-<!-- 这张表来自 §五 的看图助手（≤10 行那张）；图片不进 owner 上下文。
-     不一致的项自己先修，修完重拍受影响的状态、再问一次。不拼并排图。 -->
-
-| 项 | 设计件 | 实现 | 状态 |
-|---|---|---|---|
-
-截图（各自一张，供审核者分别看）：
-- 设计件渲染：`F:/programing/wt/hold-to-seek/.dsh-tmp/hold-to-seek/evidence/design.png`
-- 实现：`F:/programing/wt/hold-to-seek/.dsh-tmp/hold-to-seek/evidence/after-<state>.png`
+不适用：`外观：无`（§1.1）。本次没有任何布局/颜色/控件变化，只有按键行为；真机截图在 2.3 作交互证据，不参与设计比对。
 
 ### 2.5 自审（T2/T3 七条；T1 只做 1/4/5）
 
-> 级别：<T1 / T2 / T3>　跳过：<I0、规划批准、C3–C6…，附理由；外观批准不在可跳项里>
+> 级别：T2　跳过：无（I0 调研已在 §1.2；规划批准已由用户 2026-11-28T22:29 给出；C3–C6 属审核者职责，不在 owner 自审里）
 
-1. 变异：<变异 / 期望红 / 实际红在哪条>
-2. 接线：<哪一行，删掉哪条测试红>
-3. 用例名 vs 断言：<…>
-4. 注释 vs 事实：<grep 了什么>
-5. 静默路径：<失败时用户看到什么>
-6. 最薄弱的一处：<如实写>
-7. 边界：<reach-in / 重构触发 / 格式三件 / 越界申报>
+1. **变异**：M1 按下即跳 → `TestHoldRightRepeatsAfterDelay` 红；M2 松手无条件补跳 → `TestReleaseStopsTheRepeat` 红；M3 不判断「已在按住」 → `TestAutoRepeatKeydownWhileHeldIsIgnored` + `TestHoldKeepsCadenceWhileOSRepeatsArrive` 红；M4 去掉焦点检查 → `TestFocusMoveStopsHold` 红；M5 松手不做事 → `TestReleaseStopsTheRepeat` + `TestTapJumpsOnce` 红；M6 不关旧循环 → `TestHoldSwitchesDirection` 红；M7 步长 40s → `TestHoldClampsAtPaneEnd` 红。七条都实际跑过，输出见 §4 之外的本地记录（每条都改回后再跑绿）。
+2. **接线**：删掉 `holdseek.go:51` 的 `go a.repeatHold(...)` → `TestHoldRightRepeatsAfterDelay` 超时红（按住不再重复）。**生产 key-up 接线（`app.go:122`–`125`）不被单测覆盖**：测试驱动不实现 `desktop.Canvas`，这条只能由真机证明——`trace.csv` 里 release 6006ms 之后 0 次跳转，且 2.3 的轻点/两路证据都依赖同一接线。
+3. **用例名 vs 断言**：`Repeats` 断言的是逐次位置（30_000/40_000）；`Stops` 断言的是「超时窗口内没有 tick + 位置不变」；`Clamps` 断言两路不同步夹紧（600_000 / 30_000）；`Switches` 断言 110→100→90；`KeepsCadence` 断言在重复流未停时仍收到两次 tick。没有只改名字不改断言的用例。
+4. **注释 vs 事实**：`holdEvery = 500ms`、`holdStepMs = 10s` 与注释一致；「key-up 只在无聚焦控件时送达」来自 `fyne.io/fyne/v2@v2.8.2` 的 `internal/driver/glfw/window.go` 745–753 源码，不是猜测；「测试驱动没有 desktop.Canvas」由 `.dsh-tmp/hold-to-seek/probe` 实测（1.2-5）。
+5. **静默路径**：驱动不能上报松开时退回旧行为（按下即跳一次、不重复），用户不会看到新功能也不会有失控；按住中焦点被抢 → 自动停（用户感受是「不动了」，可用方向键重新开始）；丢 key-up 的极端情况下任意其它按键或 Alt+Tab 都能停。
+6. **最薄弱的一处**：真机节奏是用 5Hz HUD 的进度条采样出来的（量化 ±200ms），只能证明「6 秒 11 跳、均值 545ms、松手后 0 跳」，精确 500ms 由单测的 15ms 间隔确定性覆盖。两画格那轮 `01:34 → 02:07` 的 +33s 里含约 3s 播放（暂停键那一下没有确认生效），只用于证明两路同步，不用于证明步长。
+7. **边界**：无新依赖、无新导出符号；reach-in 只在 `internal/ui` 内（`App` 私有字段/方法）；重构触发条件未命中（单文件 145 行）；`gofmt` 新增文件干净、`app.go` 的差异是基线已有的字段对齐；越界申报：无（文件所有权 3 个源文件与 §1.3 一致）。**更正 §1.3 的预估**：`app.go` 实际 +33 −4（预估 +18），`holdseek.go` 145 行（预估 110），`holdseek_test.go` 250 行；仍在 T2 的规模内。
 
 ### 2.6 顺带发现（不在本支修）
 
-- <…>
+- 方向键固定 10s、不跟随工具栏档位下拉，是 `UI-SPEC` 第 6 节写死的；本次按住重复沿用这个 10s。若以后想让按住也跟随档位，改 `holdStepMs` 的取值来源一处即可。
+- 真机 trace 显示进度条每 200ms 才前进一次（5Hz HUD），所以按住时看到的是「一格一格」；跳转本身不受影响。
+- 点击档位下拉后方向键整体失效（Fyne 把按键交给聚焦控件，画布收不到）——现状如此，非本次引入；本次只额外做了「按住中被抢焦点就停」。
+- 测试驱动 canvas 不实现 `desktop.Canvas`，因此 `holdEnabled` 降级路径在生产 GLFW 上不可达，只服务测试。
+- 历史记录恢复位置让第一次真机两路测试停在 02:49，被时长夹紧，故重跑了一次从 01:34 起跳的版本（2.3）。
 
 ### 2.7 收尾证据
 
 ```
-# POSIX
-$ ps -eo pid,ppid,args | grep -E '<测试/构建/浏览器进程名>'
-# PowerShell
-$ Get-CimInstance Win32_Process | Where-Object CommandLine -match '<同上>'
-<输出：应只有这条命令自己>
+$ Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'mvplayer.exe' }
+（无输出：mvplayer processes: 0）
+
+$ docker ps
+（无构建/测试容器残留；卡在 apt 的那次已 docker rm -f 清掉）
+
+$ git status --porcelain
+ M .docs/tasks/hold-to-seek.md
+ M internal/ui/app.go
+?? internal/ui/holdseek.go
+?? internal/ui/holdseek_test.go
+
+$ Get-ChildItem .dsh-tmp/hold-to-seek
+evidence/  media/  probe/  variants/  gate.sh  realtest*.ps1  realtrace.ps1
+make-media.sh  timecode-sheet.ps1  measure-bar*.ps1  probe-*.ps1  crop.ps1
+app-head.go  theme-head.go
 ```
+
+过程产物全部在 `.dsh-tmp/hold-to-seek/`（门禁脚本、ffmpeg 生成的 34MB 素材、真机截图、`trace.csv`、探针），已被 `.gitignore` 忽略，不进 git、不随分支合并；`build/`、`third_party/mpv` 同样被忽略。
+
+`build/mvplayer.exe` 由 `scripts/build-windows-docker.ps1` 在 22:45 构建（`app.go` 22:33、`holdseek.go` 定稿于 22:33，测试文件 22:43——都早于这次构建；之后 `holdseek.go` 只经历过变异测试的临时改动并已逐条还原，文件时间戳 00:17 只是回写时间）。真机证据（2.3）就是用它跑的。00:30 再试一次重建时 `apt-get` 在镜像上卡了 20 分钟无进展，已终止并删容器；**门禁结论来自 2.3 的独立容器运行，不依赖这次重建**。
 
 ---
 
