@@ -291,8 +291,28 @@ F5(P3) .docs/design/tech-stack-research/UI-SPEC.md:90 | repro: 读 §6 键盘表
 
 <!-- owner 写。对每条 finding 的回应。 -->
 
+第 1 轮结论：可合并（P0/P1/P2 = 0，P3 = 5）。5 条 P3 里**没有改代码**：F3 是任务书措辞、F4/F5 属遗留、F1 是已申报的覆盖缺口、F2 是证据链问题（重建见下）。逐条回应：
+
 | F | 改了什么 | 钉住它的测试 | 变异证据 |
 |---|---|---|---|
+| F1(P3) 生产 key-up 接线无测试 | 不改，保留申报。要钉住它需要一个同时伪造 `fyne.Window` 与 `desktop.Canvas` 的窗口（`test.NewWindow` 的 canvas 不实现 `desktop.Canvas`，1.2-5 实测），成本大于它能避免的损失；失效时还有三道安全网：其它按键 `stopHold`、失焦 `OnExitedForeground`、画布被控件抢焦点即停 | 安全网本身有测试：`TestOtherKeyStopsHold`、`TestFocusMoveStopsHold`；`TestHoldFallsBackWithoutKeyUp` 钉住降级分支 | 删 `app.go:124` 后 `go test ./internal/ui` 全绿（审核者实测，非我的结论） |
+| F2(P3) exe 早于最后一次写盘 | 重跑 `scripts/build-windows-docker.ps1` 从当前树重建，并用新 exe 重跑 `realtrace.ps1`；结果见本节末「重建结果」 | — | — |
+| F3(P3) §1.4 字段清单不符 | **更正 §1.4 第 2 款**（只追加，不改原文）：实际字段是 `holdMu/holdDir/holdTicks/holdStop/holdDelay/holdEnabled/onRepeat`，`holdEvery` 是 `holdseek.go:11` 的常量不是字段；方法名 `holdSeek/releaseHold/stopHold/repeatHold/holdTick/onKeyUp` 与实现一致 | — | — |
+| F4(P3) `onRepeat` 落在生产结构体 | 暂不改。改成包级变量（对齐 `doAsync`）会让「谁在什么时候把它改回去/并行测试互踩」变成新问题；它已被注释标成测试观察点，且生产恒 nil。记入 §5 遗留 | — | — |
+| F5(P3) UI-SPEC §6 未记按住重复 | 不改 `UI-SPEC.md`：它带 `DESIGN.lock`（tech-stack-research），改文本会让那一轮已批设计对不上 hash。记入 §5 遗留，随下次文档任务补 §6 一句 | — | — |
+
+**重建结果（F2 关闭）**：07:38 用 `scripts/build-windows-docker.ps1` 从当前树重建出 `build/mvplayer.exe`（24.50 MiB，PE 魔数 `77,90`），脚本自带的 `go vet`（两套 tag）+ `go test ./...` 全绿。用新 exe 重跑 `realtrace.ps1 -HoldMs 6000 -AfterReleaseMs 1500`：
+
+```
+bar: left=137 row=1175 width=1419px
+released at t=6004ms
+summary: steps=12  release_at=6004ms
+gaps: 599 400 600 400 593 406 601 404 595 600 401 ms（5Hz 量化在 400/600 间交替，均值 ≈545ms/跳）
+首跳 549ms；最后一次 +10s 出现在 6148ms 的采样上（HUD 量化，实际 seek 在 6000ms 前后、早于 6004ms 松手）
+1205 个采样、12 次 +10s，此后 1.4 秒位置恒定 168457ms 不再变化
+```
+
+二进制与当前源码同源，F2 关闭。
 
 ---
 
