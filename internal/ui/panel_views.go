@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -112,7 +113,7 @@ func (h *panelHost) showFilesAt(dir fyne.URI) {
 	footer := container.NewBorder(nil, nil, vcenter(selTxt), vcenter(container.NewHBox(cancel, openBtn)), nil)
 
 	h.show(newPanelShell("打开视频", sub, body, footer, h.hide), 760, 480)
-	h.files = &filesPanelState{model: m, rebuild: rebuild, openBtn: openBtn}
+	h.files = &filesPanelState{model: m, rebuild: rebuild, openBtn: openBtn, footer: selTxt}
 	updateSummary()
 }
 
@@ -210,7 +211,7 @@ func (h *panelHost) showSettings() {
 // .k width 84px).
 func settingsField(key string, val fyne.CanvasObject, hint string, rule bool) fyne.CanvasObject {
 	keyTxt := txt(key, 12, ColorMuted)
-	label := fixedW(fixedH(inset(keyTxt, 0, 0, 6, 0), 24), 84)
+	label := fixedW(container.NewVBox(fixedH(inset(keyTxt, 0, 0, 2, 0), 22), layout.NewSpacer()), 84)
 	right := container.NewVBox(fixedH(val, 28), txt(hint, 11, ColorMuted))
 	row := container.NewBorder(nil, nil, label, nil, right)
 	inner := inset(row, panelPad, panelPad, 10, 10)

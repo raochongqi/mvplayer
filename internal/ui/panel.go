@@ -38,6 +38,7 @@ type filesPanelState struct {
 	model   *pickerModel
 	rebuild func()
 	openBtn *chipButton
+	footer  *canvas.Text
 }
 
 func newPanelHost(app *App, stage fyne.CanvasObject) *panelHost {
@@ -194,7 +195,7 @@ func newPanelShell(title string, sub *canvas.Text, body, footer fyne.CanvasObjec
 
 	titleText := txt(title, 13, ColorText)
 	headLeft := container.NewCenter(container.NewHBox(titleText, sub))
-	closeChip := newChip("×", onClose)
+	closeChip := newChip("✕", onClose)
 	headerRow := container.NewBorder(nil, nil, headLeft, vcenter(closeChip), nil)
 	ruleTop := canvas.NewRectangle(ColorLine)
 	ruleBot := canvas.NewRectangle(ColorLine)

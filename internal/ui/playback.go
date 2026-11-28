@@ -79,7 +79,26 @@ func (a *App) applyHUD(snap []paneSnapshot) {
 	a.refreshStatus()
 }
 
-// renderLoop decodes one frame per pane at ~30fps and hands it to the UI thread.
+// renderOnce decodes one frame per open pane and hands each frame to the Fyne
+// goroutine. Separated from the ticker so tests can drive a single pass.
+func (a *App) renderOnce() {
+	for _, rp := range a.activePanes() {
+		vr, ok := rp.pl.(player.VideoRenderer)
+		if !ok {
+			continue
+		}
+		w, h := rp.pane.FramePixelSize()
+		if w < 32 || h < 32 {
+			continue
+		}
+		if img, ok := vr.RenderFrame(w, h); ok && img != nil {
+			pane := rp.pane
+			doAsync(func() { pane.SetFrame(img) })
+		}
+	}
+}
+
+// renderLoop decodes one frame per pane at ~30fps.
 func (a *App) renderLoop() {
 	t := time.NewTicker(33 * time.Millisecond)
 	defer t.Stop()
@@ -88,20 +107,7 @@ func (a *App) renderLoop() {
 		case <-a.stop:
 			return
 		case <-t.C:
-		}
-		for _, rp := range a.activePanes() {
-			vr, ok := rp.pl.(player.VideoRenderer)
-			if !ok {
-				continue
-			}
-			w, h := rp.pane.FramePixelSize()
-			if w < 32 || h < 32 {
-				continue
-			}
-			if img, ok := vr.RenderFrame(w, h); ok && img != nil {
-				pane := rp.pane
-				doAsync(func() { pane.SetFrame(img) })
-			}
+			a.renderOnce()
 		}
 	}
 }

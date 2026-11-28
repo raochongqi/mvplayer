@@ -158,11 +158,13 @@ approved_quote: 「1使用A吧」
 
 ### 1.9 建议·待批 / 偏离申报
 
-**偏离申报（待用户裁定）**：历史续播忽略「距结尾 ≤5s」的位置，从 0 开始。
+**裁定结果（用户 2026-11-28T21:08「这俩都批准了，问题不大」）**：下面两条偏离均**已批准**，按批准实现保留。
+
+**偏离 1（已批准）**：历史续播忽略「距结尾 ≤5s」的位置，从 0 开始。
 原文依据是 UI-SPEC.md §5「打开文件命中则 seek 到记录位置」；实现里这是真机会撞到的问题——播完的记录会让用户一打开就停在最后一帧（真机验证时命中过）。
 代价：极少数「只差几秒看完」的续播会从 0 开始。若用户不接受，改回无条件 seek 即可（一处判断）。
 
-**偏离申报 2（待用户裁定）**：「打开视频」底栏的合计用**文件总大小**（「已选 2 个 · 合计 3.9 GB」），不是样张里的**时长**（「合计 03:12:44」）。
+**偏离 2（已批准）**：「打开视频」底栏的合计用**文件总大小**（「已选 2 个 · 合计 3.9 GB」），不是样张里的**时长**（「合计 03:12:44」）。
 理由是选片阶段不打开文件、拿不到时长（要先 loadfile 才能取 duration，一次选 4 个就是 4 次解码初始化）。若用户要时长，可改成选中即后台探测。
 
 **建议·待批（不进本次执行范围）**：
@@ -176,56 +178,65 @@ approved_quote: 「1使用A吧」
 
 ## §2 编写结果
 
+> 本节已按第 2 轮复审后的代码更新（拆分后的文件、直出证据、更正过的结论）；原稿里指向 `app.go:640` 那批行号、以及「设置上边差 19px」「grep 为 0」两处结论已作废，见 §4.3 与 §4.6。
+
 ### 2.1 改动清单
 
-| 文件:行 | 为什么 |
+| 文件（含关键符号） | 为什么 |
 |---|---|
-| `internal/ui/root.go:1-92`（新） | 零内边距根布局，替掉 `container.NewBorder` 的 4px 内缩；工具栏贴顶、画面贴边 |
-| `internal/ui/app.go:105-140`（`New`） | 根容器换 `rootLayout`；`w.SetPadded(false)` 去掉窗口级内缩；面板宿主接进舞台 |
-| `internal/ui/app.go:157-215`（`buildToolbar`） | 按 §1.1 R1/R2/R6 重排：历史计数、`叠加 − 步长[0.25] + 当前[＋0.00×]`、值胶囊 |
-| `internal/ui/app.go:236-300`（`AddFile`） | 打开即入历史内存（不覆盖已有位置）；续播走 `resumable`；发布渲染列表 |
-| `internal/ui/app.go:400-470`（历史） | 移除/暂停/5s/关闭四个时机都落盘；`clearHistory` |
-| `internal/ui/app.go:640-745`（循环） | `snapshot`/`applyHUD` 拆开，所有控件更新经 `fyne.Do`；渲染循环用发布列表与原子尺寸 |
-| `internal/ui/app.go:96-135`（并发边界） | `mu` + `renderPane` 发布列表；`settings.History`、历史存储都在锁内 |
-| `internal/ui/rates.go:1-60`（新） | 叠加值文本/状态行/各画格下拉同步的唯一来源 |
-| `internal/ui/toolbar.go:33-120` | 49px 栏高、底部 1px 线、所有控件共用一条中线 |
-| `internal/ui/chip.go:14-135` | `accentFill` 值胶囊（强调底、无边框） |
-| `internal/ui/pane.go:100-140,300-420` | 固定 `*image.RGBA` 帧缓冲（指针/尺寸不变）；`ScaleMode=Fastest`（GPU 放大）；原子帧尺寸与 `pendingSeek`；倍速下拉同步与去重刷新 |
-| `internal/ui/stage.go:153-260` | 按画格矩形 × canvas scale 给出解码尺寸（≤1080p 预算），写进 pane |
-| `internal/ui/panel.go:1-720`（新） | 浮层壳（遮罩 + 居中 + 头部/底栏/1px 线）；打开视频/历史/设置三个视图；行控件与开关 |
-| `internal/ui/picker.go:1-130` | 去掉 dialog，只留目录/多选模型 |
-| `internal/player/player.go:37-55` | `Player` 增 `Ended()` |
-| `internal/player/engine_mpv.go:100-135,180-260,300-330` | `keep-open=yes`；`Play()` 在结尾先 seek 0；`Ended()` 读 `eof-reached`；加锁版本的 helper |
-| `internal/player/engine_stub.go:14-90` | stub 模拟结尾/重放语义，位置钳制到时长 |
-| `internal/history/history.go:83-90` | `Store.Clear()` |
-| 测试 | 新增 `internal/ui/ui_fixes_test.go`、`internal/player/eof_test.go`；更新 `interaction_test.go`、`frames_test.go`、`player_test.go` |
+| `internal/ui/root.go`（新，`rootLayout`/`newRootLayout`） | 零内边距根布局，替掉 `container.NewBorder` 的 4px 内缩 |
+| `internal/ui/app.go`（`New`/`buildToolbar`/`AddFile`/`removePane`/`applyRate`/`applySettings`/`onKey`/`refreshStatus`） | 根容器换 `rootLayout` + `w.SetPadded(false)`；工具栏分组重排；打开即入历史（受开关约束）；键位与状态栏 |
+| `internal/ui/playback.go`（新，`doAsync`/`renderPane`/`publishPanes`/`snapshot`/`applyHUD`/`renderOnce`/`renderLoop`/`tick`/`stepOnce`） | 渲染与 HUD 的跨线程边界：只读发布快照，所有控件更新经 `doAsync`（`fyne.Do` 的替身） |
+| `internal/ui/history_io.go`（新，`historyEnabled`/`resumable`/`recordPane`/`recordHistory`/`saveHistory`/`persistHistory`/`saveHistoryIfDue`/`refreshHistoryChip`/`clearHistory`/`sortedHistory`） | 历史四个写入时机 + 关闭历史不记录 + 近结尾不续播；所有 `hist` 访问同锁 |
+| `internal/ui/rates.go`（新，`overlayLabel`/`rateLine`/`refreshRateUI`/`setOverlay`/`effectiveRate`） | 叠加值文本（带符号）、状态行、各画格下拉同步的唯一来源 |
+| `internal/ui/toolbar.go` | 49px 栏高、底部 1px 线、所有控件共用一条中线 |
+| `internal/ui/chip.go` | `accentFill` 值胶囊 |
+| `internal/ui/pane.go` | 固定 `*image.RGBA` 帧缓冲、`ScaleMode=Fastest`、原子帧尺寸/`pendingSeek`、倍速下拉同步与去重刷新 |
+| `internal/ui/stage.go` | 按「画格矩形 × canvas scale」给出解码尺寸（≤1080p） |
+| `internal/ui/panel.go`（新，`panelHost`/`scrimWidget`/`panelShell`/`fixedH`/`fixedW`/`inset`） | 浮层宿主与外壳（遮罩 + 居中 + 头部/底栏/1px 线） |
+| `internal/ui/panel_widgets.go`（新，`fileRow`/`historyRow`/`toggleSwitch`） | 三张表里的行控件与开关 |
+| `internal/ui/panel_views.go`（新，`showFiles(At)`/`showHistory`/`showSettings`/`settingsField`） | 三个内页视图；设置两列（84px 标签列 + 说明在控件下） |
+| `internal/ui/picker.go` | 去掉 dialog，只留目录/多选模型（`pickerModel`） |
+| `internal/player/player.go` | `Player` 增 `Ended()` |
+| `internal/player/engine_mpv.go` | `keep-open=yes`；`Play()` 在结尾先 seek 0；`Ended()` 读 `eof-reached`；加锁版本 helper |
+| `internal/player/engine_stub.go` | stub 模拟结尾/重放语义，位置钳制到时长 |
+| `internal/history/history.go` | `Store.Clear()` |
+| 测试 | 新增 `internal/ui/ui_fixes_test.go`、`internal/ui/review_fixes_test.go`、`internal/player/eof_test.go`；更新 `interaction_test.go`、`frames_test.go`、`player_test.go` |
 
 ### 2.2 新增/修改的测试及其守住的行为
 
 | 测试 | 守住什么 | 变异证据（改坏后红在哪条） |
 |---|---|---|
-| `TestToolbarCentresEveryItem` | 栏内每个控件中线 = 24px（49px 栏去掉底部 1px 线），底边线在 y=48 | 把 `centreY` 的 `(h-1-h)/2` 改成 `(h-h)/2` → **FAIL**（偏 0.5px 即红） |
-| `TestShellHasNoPadding` | 窗口四角是工具栏/底栏色，y=48 是 1px 线（无 4px 内缩） | 删掉 `w.SetPadded(false)` → **FAIL**（角落回到 #17181A） |
+| `TestToolbarCentresEveryItem` | 栏内每个控件中线 = 24px，底边线在 y=48 | `centreY` 的 `(h-1-h)/2` 改成 `(h-h)/2` → **FAIL**（偏 0.5px 即红） |
+| `TestShellHasNoPadding` | 窗口四角是工具栏/底栏色，y=48 是 1px 线 | 删掉 `w.SetPadded(false)` → **FAIL** |
 | `TestHistoryChipCountsEntries` | 「≡ 历史 N」随条目数变化，移除画格后仍保留记录 | 不调用 `refreshHistoryChip` → 文本停在「≡ 历史」 |
-| `TestRateChipTracksOverlayAndSyncsPanes` | 下拉改基线不动叠加值、各画格下拉跟随；± 改叠加值时值胶囊/徽标/状态行同时变；换步长生效 | 把 `overlayLabel` 改成空串 → 值胶囊断言红 |
-| `TestHistoryWrittenDuringPlayback` | 打开即入内存；首个 5s 窗口前不写盘；写盘后磁盘有该条且位置=42s | 去掉 `saveHistoryIfDue` 里的间隔判断以外的写入 → 断言磁盘无条目 |
+| `TestRateChipTracksOverlayAndSyncsPanes` | 下拉改基线不动叠加值、各画格下拉跟随；± 改叠加值时三处同时变；负叠加显示 `−0.25×`；换步长生效 | 固定 `＋` 前缀 → **FAIL**（负值断言）；`overlayLabel` 返回空串 → **FAIL** |
+| `TestHistoryWrittenDuringPlayback` | 打开即入内存；首个 5s 窗口前不写盘；写盘后磁盘有该条且位置=42s | 去掉 `saveHistoryIfDue` 里的写入 → 断言磁盘无条目 |
 | `TestHistoryClearWipesDisk` | 清除历史写回磁盘、计数徽标复位 | 不调用 `saveHistory` → 磁盘仍有条目 |
 | `TestRemovePaneRecordsPosition` | 移除画格前记录该格位置 | 删掉 `removePane` 里的 `a.recordPane(p)` → **FAIL** |
-| `TestResumeIgnoresNearEndPositions` / `TestResumeKeepsMiddlePositions` | 距结尾 ≤5s 的记录从 0 开始；中间位置照常续播 | 把 `resumable` 改成恒真 → **FAIL** |
+| `TestResumeIgnoresNearEndPositions` / `TestResumeKeepsMiddlePositions` | 距结尾 ≤5s 的记录从 0 开始；中间位置照常续播 | `resumable` 恒真 → **FAIL** |
+| `TestHistoryDisabledRecordsNothing` | 关掉历史后，打开/暂停/移除三条路径都不记录 | 去掉 `recordPane` 的开关判断 → **FAIL** |
+| `TestHistoryWriteIsRaceFreeWhileEditingPanes` | 5s 落盘与主线程增删画格并发时无竞态（`-race`） | `recordHistory` 改回遍历 `a.panes` → **4 条 DATA RACE** |
+| `TestTickRoutesWidgetUpdatesThroughDoAsync` | 5Hz 的控件更新必须经 `doAsync` | 把 `stepOnce` 的 `doAsync(...)` 改成直接 `applyHUD` → **FAIL**（时间标签被改） |
+| `TestRenderHandsFramesToFyneGoroutine` | 30fps 的帧提交也必须经 `doAsync` | 把 `renderOnce` 的 `doAsync` 换成直接 `SetFrame` → **FAIL** |
+| `TestFilesPanelSelectedState` | 已选 2 个时按钮文案「打开选中 (2)」、底栏「已选 2 个 · 合计 …」 | 不更新按钮计数 → **FAIL**；删掉底栏合计 → **FAIL** |
 | `TestPanelOpensAndCloses` | 三个内页都能开、Esc 能关、宿主只挂一个 sheet | 删掉 `onKey` 的 Escape 分支 → Esc 关不掉 |
 | `TestHistoryRowReopensAtPosition` | 历史条目以记录位置重新打开 | 不读写 `pendingSeek` → 位置停在 0 |
 | `TestApplySettingsPersistsAndSyncsPanes` | 设置落盘并且下拉选项/历史开关即时生效 | 去掉 `p.SetRateChoices` → 选项数断言红 |
-| `internal/player`：`TestStubPlayAfterEndRestarts` 等 5 条 | 结尾后可重放/回拖、位置钳制、控制器不误伤其它画格 | 把 stub 的 `if s.current() >= stubDuration {...}` 改成恒假 → **FAIL** |
+| `TestCapturePanels` | 三个内页按 1440×900 @DPR1 直出证据 | —（D1 用） |
+| `internal/player`：`TestStubPlayAfterEndRestarts` 等 5 条 | 结尾后可重放/回拖、位置钳制、控制器不误伤其它画格 | stub 的结尾重启改成恒假 → **FAIL** |
 
 ### 2.3 门禁输出
 
 ```
 $ (容器内) go build ./internal/...                                   → OK
 $ (容器内) go vet ./internal/...                                     → OK
-$ (容器内) go test ./...                                             → history/layout/player/ui 四包全绿
+$ (容器内) go test ./internal/...                                    → history/layout/player/ui 四包全绿
 $ (容器内) go test -race ./internal/...                              → 四包全绿，无 DATA RACE
 $ (交叉编译) CGO_ENABLED=1 GOOS=windows ... go build -tags mpv ...   → OK，exe 25MB
-$ (真机) 1700×950 / 上下布局 / 同一段连续运动素材，屏幕 125Hz 采样
+$ wc -l internal/ui/{app,playback,history_io,panel,panel_widgets,panel_views}.go
+        553  152  152  208  366  290        （阈值 600）
+$ (真机) 1700×950 / 上下布局 / 连续运动素材，屏幕 125Hz 采样
           修前 build/mvplayer-baseline.exe → 7.5 更新/秒
           修后 build/mvplayer-verify.exe   → 29.8 更新/秒（≈30fps 上限）
 $ (真机 libmpv) 5 秒片播完：
@@ -238,54 +249,58 @@ $ (真机 libmpv) 5 秒片播完：
 ### 2.4 设计一致性（有设计稿时）
 
 > 设计件：`.docs/design/ui-and-playback-fixes/variant-a-modal.html`（sha256 `1bc5f60b…`，1440×900 @DPR1）。
-> 本会话无法派「看图助手」子代理（委派深度为 0），这张表由 owner 本人按截图与像素测量填写；
-> 审核者 D1 必须重新看图，不得只依赖本表。
+> 本会话前半段无法派「看图助手」子代理，这张表由 owner 本人按截图与像素测量填写；审核者两轮 D1 均自行看图复核。
+> 证据为 1440×900 @DPR1 **直出**（`TestCapturePanels`，测试驱动画布），与样张同视口、未缩放。
 
 | 项 | 设计件 | 实现 | 状态 |
 |---|---|---|---|
 | 打开视频 sheet 尺寸/位置 | 760×480，居中舞台（内区 x355–1089，y223–691） | 760×480（内区 x349–1090，y226–693） | 一致（≤7px，来自 1px 边框与取整） |
 | 历史 sheet | 620×420（内区 x423–1024，y251–661） | 620×420（x417–1022，y256–663） | 一致（≤6px） |
-| 设置 sheet | 560×380（内区 x445–994，y274–645） | 560×380（x447–993，y255–647） | 一致（≤4px 宽高；上边差 19px 见下） |
+| 设置 sheet | 560×380（内区 x445–994，y274–645） | 560×380（x447–993，y273–647） | 一致（≤3px） |
+| 设置两列：标签 vs 输入框垂直对齐 | 标签中心 346 / 输入 347（差 1px） | 三行实测 +2.0 / +2.0 / −1.5px | 一致（±2px 内） |
 | 面板底/边/圆角 | `#1E2023` / `#2A2D31` 1px / 4px | `ColorPane` / `ColorLine` / 4 | 一致 |
 | 遮罩 | rgba(10,11,13,.60)，只盖舞台 | `0x0a0b0d99`，只盖舞台 | 一致 |
 | 头部/底栏 | 44px + 1px 线 | 44px + 1px 线 | 一致 |
-| 列表列（名称/大小/修改时间）与目录三角 | 有 | 有 | 一致 |
-| 设置开关 | 36×20 圆角 | 实测 53×29 物理 ÷1.5 = 35.3×19.3 | 一致（亚像素） |
+| 列表列 / 目录三角 / 已选勾与强调条 | 有 | 有（`after-files-selected.png`） | 一致 |
+| 历史当前行（强调底 + 2px 条 + 强调「继续」） | 有 | 有（`after-history.png`） | 一致 |
+| 设置开关 | 36×20 圆角 | 实测 35.3×19.3（53×29 物理 ÷1.5） | 一致（亚像素） |
 | 字号层级 | 标题 13 / 正文 12 / 辅助 11 | 同 | 一致 |
-| 设置 sheet 上边位置 | y≈274 | y≈255（差 19px，因实现按舞台中心居中、设计件按舞台中心 + 内容高度取整） | 不一致（P2：整页居中差 <20px，不影响判断；审核者复核） |
-| hover / 键盘焦点 / 空历史 / 禁用态 | 未覆盖 | 实现按 UI-SPEC §2.1/§2.2 既有条款（hover 用 `#23262A`、空历史显示「还没有播放记录」） | 未覆盖（lock coverage 已声明） |
+| 关闭键 ✕（U+2715） | ✕ | 代码用 ✕（与画格 HUD 一致） | 一致；**证据图里显示为菱形**——测试驱动字体（NotoSansSC-VF）不含 U+2715，真机有系统字体回退（见 `panel-*.png` 真机截图），属截图字体限制，非产品差异 |
+| hover / 键盘焦点 / 空历史 / 禁用态 | 未覆盖 | 实现按 UI-SPEC §2.1/§2.2 既有条款（hover `#23262A`、空历史「还没有播放记录」） | 未覆盖（lock coverage 已声明） |
 
-截图（同一 1440×900 视口；实现截图为 2160×1350 物理 = 1440×900 @1.5，已归一；不拼图）：
+截图（同一 1440×900 视口，均直出）：
 - 设计件渲染：`.dsh-tmp/ui-and-playback-fixes/evidence/design-{files,history,settings}.png`
-- 实现：`.dsh-tmp/ui-and-playback-fixes/evidence/after-{files,history,settings}.png`（原生 1.5x 在 `panel-*.png`）
+- 实现：`.dsh-tmp/ui-and-playback-fixes/evidence/after-{files,history,settings}.png`、`after-files-selected.png`
+- 真机（GL，1.5 DPR，仅供渲染确认）：`.dsh-tmp/ui-and-playback-fixes/panel-{files,history,settings}.png`
 
 ### 2.5 自审（T2/T3 七条）
 
 > 级别：T3（按 T2 全量闸执行）　跳过：无（用户裁定一次完成，I0 决策记录见 `.docs/investigations/`）
 
-1. **变异**：4 条实测（`w.SetPadded(false)`、`centreY` 半像素、`resumable` 恒真、stub 结尾重启），全部如期变红；另有 2 条（`recordPane`、`SetRateChoices`）按代码路径核对。
-2. **接线**：`publishPanes()` 是渲染与 HUD 的唯一数据源——删掉它，真机探针立刻 0 更新/秒；`w.SetPadded(false)` 删掉即 `TestShellHasNoPadding` 红。
-3. **用例名 vs 断言**：`TestResumeIgnoresNearEndPositions` 断言的是「2 秒内」而不是「未发生 SeekTo」，因为 seek 到 0 也算合法实现；`TestRateChipTracksOverlayAndSyncsPanes` 同时断言值胶囊、画格徽标、状态行三处，避免只改一处也能过。
-4. **注释 vs 事实**：旧注释「exact pixel size Fyne will upload」在改成 1080p 预算后已重写；`grep -rn "maxFrameEdge\|exact pixel size" internal/` 为 0；`refer to` 类空话注释无。
-5. **静默路径**：`history.Save` 失败仍静默（原有行为，记入 2.6）；面板里打开文件失败会走 `AddFile` 的错误弹窗（未静默）；`SetVideoRate` 失败也静默（原有）。
-6. **最薄弱的一处**：真机验证只覆盖 2h/2v 各一次 3 秒采样 + 一次 5 秒片结尾重放；4 路同播、拖分割线时连续改尺寸、长片（>1h）历史恢复手感未实测，仍需用户在真机上确认。
-7. **边界**：无新增 reach-in（跨包只经 `player.Player`/`history.Store` 既有接口）；本次改动命中 modules.md 的重构红线（app.go 664 行 + 四类职责），已按 1.4 拆成 `panel.go`/`rates.go`/`root.go`；落盘格式未变（`history.json`/`settings.json` 字段一致）。
+1. **变异**：6 条实测（`w.SetPadded(false)`、`centreY` 半像素、`resumable` 恒真、stub 结尾重启、`overlayLabel` 固定符号、`recordPane` 开关），外加 2 条并发/线程变异（`recordHistory` 回退遍历 panes → `-race` 红；`stepOnce`/`renderOnce` 绕过 `doAsync` → 两条用例红）。
+2. **接线**：`doAsync` 是 tick/render 两条路径改写控件的唯一出口（两条 recorder 用例钉住）；`publishPanes()` 删掉则 HUD/渲染无数据。
+3. **用例名 vs 断言**：`TestResumeIgnoresNearEndPositions` 断言「2 秒内」而非「未发生 SeekTo」（seek 到 0 也合法）；`TestRateChip…` 同时断言值胶囊/画格徽标/状态行三处。
+4. **注释 vs 事实**：`grep -rn "maxFrameEdge" internal/` → 无输出；`stage.go` 注释已改为 `maxFrameW/maxFrameH`；`AddFile` 的「不覆盖已有条目」注释与实现一致。
+5. **静默路径**：`history.Save` 失败仍静默（§2.6 已申报）；打开/创建失败走 `AddFile` 的 dialog。
+6. **最薄弱的一处**：真机只验了 2h/2v 各一次 3 秒采样 + 一次 5 秒片结尾重放；4 路同播、拖分割线时连续改尺寸、长片（>1h）历史手感未实测。另有已回购的 P3：`Engine.Close` 后 `Position/Paused/Ended` 没有 `closed` 守卫，快照可能在关闭后多调一次（建议单独立项）。
+7. **边界**：无新增跨包 reach-in；`app.go` 已按 1.4 拆到 553 行，新增三个 `panel*.go` 均 <600；落盘格式未变。
 
 ### 2.6 顺带发现（不在本支修）
 
 - `history.Save` 与 `settings.Save` 的错误被丢弃（磁盘满/权限问题时用户无感知）。
-- 设置面板仍只有三项（倍速列表/跳转档位/播放历史）；UI-SPEC §2.5 的「默认布局」「打开时自动恢复上次进度」未做（已列 §1.9 建议）。
+- 设置面板仍只有三项（倍速列表/跳转档位/播放历史）；UI-SPEC §2.5 的「默认布局」「打开时自动恢复上次进度」未做（§1.9 建议）。
 - 键位 `Delete`（移除当前画格）、`Ctrl+O`（打开视频）未实现（UI-SPEC §6）。
-- 面板的 hover/空态/禁用态没有设计锁覆盖，实现按 UI-SPEC 既有条款处理。
-- `cmd/mvplayer` 在 `CGO_ENABLED=0` 下不可构建（Fyne glfw 驱动需要 cgo），属既有约束；`go test ./...` 因此会报该包 setup failed，四个 internal 包不受影响。
-- 本次真机验证在用户机器上跑过 exe 并写入过 `%AppData%\mvPlayer\history.json`；测试条目（路径在 `.dsh-tmp` 下）已清理，文件回到空表。
+- **引擎关闭后的调用**：`Engine.Close` 销毁 handle 但不置空，`Position/Paused/Ended/RenderFrame` 没有 `closed` 守卫；建议给这几个方法加零值返回（独立小任务）。
+- UI-SPEC §5 的「已从 12:34 继续」3 秒提示未实现。
+- `cmd/mvplayer` 在 `CGO_ENABLED=0` 下不可构建（Fyne glfw 需要 cgo），`go test ./...` 该包 setup failed 属既有约束。
+- 真机验证在用户机器上跑过 exe，测试条目（`.dsh-tmp` 路径）已从 `%AppData%\mvPlayer\history.json` 清理。
 
 ### 2.7 收尾证据
 
 ```
 $ Get-Process | ? ProcessName -like 'mvplayer*'          → 空（验证进程全部已停）
 $ docker ps --filter name=mvplayer-dev                   → 仍在（构建/复审用；任务收尾时删除）
-$ git status --porcelain                                 → 仅本任务文件（见 2.1）
+$ git status --porcelain                                 → 干净（提交后）
 $ ls .dsh-tmp/ui-and-playback-fixes                      → media/ captures*/ evidence/ variants/ *.ps1 *.sh（随 worktree 删除）
 ```
 
@@ -378,6 +393,38 @@ $ (容器) go test -race -count=1 -run TestProbeHistoryRace ./internal/ui
 ```
 （`recordHistory`/`saveHistory` 就是 `stepOnce → saveHistoryIfDue` 在 tick 协程里每 5 秒做的那两件事；探针只是把频率拉高到能稳定命中的程度。）
 
+### 3.2 第 2 轮（2026-11-28，复审 901201a..cd57581）
+
+先说修好了的：F2 用我上一轮那条探针复跑已无 DATA RACE、也不再 panic；F4 拆分到位（app 553 / playback 141 / history_io 152 / panel 208 / panel_widgets 366 / panel_views 290，全 <600）；F5/F6/F7/F8/F10 都有真改真测；F1 的两列结构对了。剩下三条是这一轮的残留/新增。
+
+G1(P1) internal/ui/panel_views.go:211-216（`settingsField`，label 交给 `container.NewBorder` 的左侧） | repro: 量 `design-settings.png` 与 `after-settings.png`（同 1440×900）的文字行 | 期望: 标签与它那一行的输入框同一水平线（设计件：标签文字 y341–351、输入框文字 y342–352，中心 346 vs 347，差 1px） | 实际: Border 把标签在整行（含说明行）里垂直居中，比输入框低 15px（实现第一行：标签 y355–365 中心 360、输入框文字 y340–350 中心 345；第二行 434 vs 419，同样差 15px） | 影响: 三行标签都偏到说明行那一侧，和批准的样张不是同一种排版；改法是让标签顶部对齐（左列加 6px 上内边距或用固定高度 VBox），别再靠 Border 居中
+
+G2(P1) .docs/tasks/ui-and-playback-fixes.md §2（未随第 2 轮重构更新，且与 §4.3 自相矛盾） | repro: §2.1 写的 `internal/ui/app.go:640-745`（循环）、`app.go:400-470`（历史）、`panel.go:1-720` 在现树里都不存在（app.go 553 行、panel.go 208 行，代码在 playback.go / history_io.go / panel_views.go / panel_widgets.go）；§2.4 仍写「设置 y≈255，差 19px」，而 §4.3 已把它更正为 ≤3px；§2.5 第 4 条仍写 `grep -rn "maxFrameEdge\|exact pixel size" internal/` 为 0，而 §4.3 说这条已改成可复现命令；§2.4 还写「实现截图为 2160×1350 物理…已归一」，新证据已是 1440×900 直出 | 期望: §2 与当前代码一致，且不与 §4.3 的更正互相打脸 | 实际: 行号指向不存在的位置，§2.2 测试表没有 5 个新用例，两处结论已被作废却留在原位 | 影响: parent 合并、用户验收都会拿 §2 当索引，照它核代码会找不到；同一份文档两处互相矛盾
+
+G3(P2) internal/ui/panel.go:197（`newChip("×", …)`） | repro: 对比 design-settings.png 的关闭键与真机 `end-state.png` 里画格 HUD 的 ✕（我放大看过，✕ 在有系统字体的真机渲染正常） | 期望: 面板关闭键用样张的 ✕，并且同一个窗口里两处关闭图标一致 | 实际: 面板改成 ×（U+00D7），画格 HUD 仍是 ✕（pane.go:211） | 影响: 为了让测试驱动字体不出豆腐块而改产品文案，结果同一应用两个关闭图标不同、也与样张不同；更稳的做法是给测试容器装字体，或在证据里注明豆腐块
+
+P3（不打回）：
+- 快照里的 player 在 `removePane` 关闭后仍可能被 render/tick 协程再调一次：`Engine.Close` 销毁 handle 但不置空，`Position/Paused/Ended` 没有 `closed` 守卫。这是 760c9ca 就有的形态（当时直接遍历 `a.panes`），本轮没让它更糟；建议单独立项（engine 方法在 closed 时返回零值）。
+- F9 的「合计用文件大小而不是时长」已在 §1.9 申报，按申报处理，等用户裁定。
+- §4.1 说 F9 由 `TestFilesPanelSelectedState` 钉住，但该用例只断言 `openBtn.text`；底栏「合计 26 B」只有截图、没有断言（我按截图验收，但钉住的说法偏宽）。
+
+判定：**需修**（P0 0 / P1 2 / P2 1 / P3 3）
+
+已测：
+  C1 验收对账    AC1/AC2/AC4–AC9 有测试或截图；AC3 按 §1.7 只承诺一条探针测试，已交付 `TestTickRoutesWidgetUpdatesThroughDoAsync`，判过（渲染分支的覆盖写进 P3 建议）
+  C2 变异抽查    旧 1 条 + 新 1 条：把 `recordHistory` 改回遍历 `a.panes` 读 `p.Path/p.pl` → `TestHistoryWriteIsRaceFreeWhileEditingPanes` 报 DATA RACE（回归网有效，F2 真修）；把 `renderLoop` 的 `doAsync` 换成直接 `SetFrame` → 全绿
+  C3 接线        `doAsync` 是 tick 路径唯一出口；recorder 测试命中
+  C4 静默路径    与上轮同（`history.Save` 失败静默，§2.6 已申报）
+  C5 话术核对    F4 数字实测为真、`grep -rn maxFrameEdge internal/` 现为 0 命中；但 §2 整节没跟上（G2）
+  C6 复跑门禁    build + vet + `go test ./internal/...` + `go test -race ./internal/...` 四包全绿（本轮重跑，ui 包 24.7s）
+  C7 真机截图    `after-files-selected.png`（勾 2 个、打开选中(2)、合计 26 B）、`after-history.png`（两条在播行都高亮）、`after-settings.png` 均已重拍，与样张同视口
+  D1 设计一致    只重看受影响的三个态：F1 结构已对、残留标签低 15px（G1）；F6 当前行 = accent 底 + 2px 条 + 强调「继续」，与样张一致；F9 按申报处理；关闭键 ✕→×（G3）
+  C8 模块边界    拆分后无单文件超 600；无新增跨包 reach-in；`filesPanelState` 为测试暴露 `openBtn` 属可接受的小口子
+
+最重的一条：设置内页的标签列比输入框低 15px（G1）——两列结构已经对了，但和批准样张的垂直对齐还差一截。
+
+修完回看：1) 标签顶部对齐后重拍 `after-settings.png`，量一次「标签中心 ≈ 输入框中心 ±2px」；2) §2.1 行号改成拆分后的文件、§2.4/§2.5 按 §4.3 的更正改口（或把作废结论直接替换掉）。
+
 ---
 
 ## §4 修复记录
@@ -427,6 +474,26 @@ $ (真机) 1700×950 上下布局连续运动素材 → 29.8 更新/秒（首轮
 - `after-{files,history,settings}.png`（1440×900 @DPR1，测试驱动canvas；与样张同视口，未缩放）
 - `after-files-selected.png`（勾选 2 个的已选态）
 - `endtest.txt`（真机 libmpv 结尾重放输出）
+
+### 4.6 第 2 轮 findings 的处置（G1–G3 + P3）
+
+| 编号 | 改了什么 | 钉住 / 证据 | 变异证据 |
+|---|---|---|---|
+| G1(P1) 标签列低 15px | settingsField 的标签列改为「22px 高块 + 顶部 2px 内边距」的 VBox + spacer（不再交给 Border 垂直居中）；重测三行：+2.0 / +2.0 / −1.5px（判据 ±2px） | fter-settings.png 像素测量（见 §2.4 行） | — |
+| G2(P1) §2 过期 | §2 整节按现树重写：改动清单改成「文件 + 符号」（不再写会漂移的行号）；§2.2 补第 2 轮 5 条用例；§2.4 更正设置位置 ≤3px、证据改直出、补 ✕ 字体说明；§2.5 第 4 条改成可复现 grep | §2 与 §4.3 不再互相矛盾 | — |
+| G3(P2) 关闭键 × | 回退为 ✕（与画格 HUD、与样张一致）；证据图里的菱形在 §2.4 注明是测试字体缺 U+2715（真机有系统字体回退，见 panel-settings.png） | design-settings.png / 真机 panel-settings.png | — |
+| P3 renderLoop 无覆盖 | 抽出 
+enderOnce() + TestRenderHandsFramesToFyneGoroutine（吞掉 doAsync 后断言画格未被写像素） | 该用例 | 
+enderOnce 里的 doAsync 换成直接 SetFrame → **FAIL** |
+| P3 合计无断言 | ilesPanelState.footer + TestFilesPanelSelectedState 断言「已选 2 个 · 合计 …」 | 该用例 | 删掉底栏合计 → **FAIL** |
+| P3 引擎关闭后调用 | 不改代码；记入 §2.6 遗留（建议独立小任务给 Position/Paused/Ended/RenderFrame 加 closed 零值返回） | — | — |
+
+### 4.7 用户裁定（2026-11-28T21:08）
+
+「这俩都批准了，问题不大」——§1.9 的两条偏离均**批准**：
+① 历史续播忽略「距结尾 ≤5s」的位置，从 0 开始；
+② 「打开视频」底栏合计用**文件总大小**，不做时长探测。
+两条已从「待裁定」改成「已批准」，实现按批准保留，不再挂起。
 
 ---
 

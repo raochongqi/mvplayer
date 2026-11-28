@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -85,6 +86,9 @@ func TestFilesPanelSelectedState(t *testing.T) {
 	if got := app.panel.files.openBtn.text; got != "打开选中 (2)" {
 		t.Fatalf("open button = %q want 打开选中 (2)", got)
 	}
+	if got := app.panel.files.footer.Text; !strings.Contains(got, "已选 2 个 · 合计 ") {
+		t.Fatalf("footer = %q want 已选 2 个 · 合计 …", got)
+	}
 	savePanelShot(t, w, "after-files-selected.png")
 }
 
@@ -117,5 +121,31 @@ func savePanelShot(t *testing.T, w fyne.Window, name string) {
 	defer f.Close()
 	if err := png.Encode(f, w.Canvas().Capture()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The render path must hand frames to the Fyne goroutine too: with doAsync
+// swallowed, a direct SetFrame would put pixels on the pane.
+func TestRenderHandsFramesToFyneGoroutine(t *testing.T) {
+	app, _ := newTestApp(t)
+	app.AddFile(testFiles()[0])
+
+	var calls int32
+	orig := doAsync
+	doAsync = func(fn func()) { atomic.AddInt32(&calls, 1) }
+	defer func() { doAsync = orig }()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.renderOnce()
+	}()
+	<-done
+
+	if atomic.LoadInt32(&calls) == 0 {
+		t.Fatal("renderOnce did not hand the frame to doAsync")
+	}
+	if app.panes[0].image.Image != nil {
+		t.Fatal("frame was applied outside doAsync")
 	}
 }
