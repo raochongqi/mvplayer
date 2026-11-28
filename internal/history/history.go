@@ -82,6 +82,9 @@ func (s *Store) Get(path string, size, mtime int64) (Entry, bool) {
 // Put records or updates one entry.
 func (s *Store) Put(e Entry) { s.Entries[e.Key()] = e }
 
+// Clear drops every entry (the "清除历史" action). The caller saves afterwards.
+func (s *Store) Clear() { s.Entries = map[string]Entry{} }
+
 // Remove drops one file version.
 func (s *Store) Remove(path string, size, mtime int64) {
 	delete(s.Entries, Entry{Path: path, Size: size, ModTime: mtime}.Key())

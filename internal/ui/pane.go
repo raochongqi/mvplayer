@@ -3,6 +3,9 @@ package ui
 import (
 	"fmt"
 	"image"
+	"image/draw"
+	"math"
+	"sync/atomic"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -124,9 +127,32 @@ type Pane struct {
 
 	stepSeconds int
 	baseRate    float64
-	pendingSeek int64
+	pendingSeek atomic.Int64
 	pl          player.Player
 	playing     bool
+
+	// frame is the single pixel buffer this pane hands to Fyne. Reusing one
+	// *image.RGBA (same pointer, same size) keeps the canvas from rebuilding its
+	// texture for every video frame; a fresh image per frame is what made wide
+	// panes flicker.
+	frame       *image.RGBA
+	rateSyncing bool
+
+	// frameW/frameH is the pixel size the renderer must produce for this pane:
+	// pane size × canvas scale, capped at 1080p (the GPU upscales the rest). It
+	// is written from the UI thread (stage layout) and read by the render loop.
+	frameW, frameH atomic.Int32
+}
+
+// SetFramePixelSize records the pixel size the next decoded frame must have.
+func (p *Pane) SetFramePixelSize(w, h int) {
+	p.frameW.Store(int32(w))
+	p.frameH.Store(int32(h))
+}
+
+// FramePixelSize returns the pixel size the renderer must produce.
+func (p *Pane) FramePixelSize() (int, int) {
+	return int(p.frameW.Load()), int(p.frameH.Load())
 }
 
 // PaneOptions wires pane callbacks.
@@ -160,6 +186,9 @@ func NewPane(index int, opts PaneOptions) *Pane {
 	p.rateSel = widget.NewSelect(presetRates(), func(string) {})
 	p.rateSel.SetSelected("1.0×")
 	p.rateSel.OnChanged = func(s string) {
+		if p.rateSyncing {
+			return
+		}
 		if p.onRate != nil {
 			if r, ok := parseRate(s); ok {
 				p.onRate(p, r)
@@ -188,6 +217,9 @@ func NewPane(index int, opts PaneOptions) *Pane {
 	p.surface = canvas.NewRectangle(ColorPane)
 	p.image = canvas.NewImageFromResource(nil)
 	p.image.FillMode = canvas.ImageFillContain
+	// The decoded frame is capped at 1080p; let the GPU stretch it to the pane
+	// instead of having Fyne rescale it on the CPU for every paint.
+	p.image.ScaleMode = canvas.ImageScaleFastest
 	p.image.Hide()
 
 	p.badge.TextStyle = fyne.TextStyle{Bold: true}
@@ -231,12 +263,18 @@ func (p *Pane) Clear() {
 	p.seek.SetFraction(0)
 	p.image.Hide()
 	p.playing = false
+	p.baseRate = 1
+	p.pendingSeek.Store(0)
 	p.playBtn.SetText("▶")
+	p.SetBaseRateDisplay(1)
 }
 
 // SetProgress updates HUD time and bar (pos/dur in ms).
 func (p *Pane) SetProgress(pos, dur int64) {
-	p.timeLbl.SetText(fmt.Sprintf("%s / %s", clock(pos), clock(dur)))
+	text := fmt.Sprintf("%s / %s", clock(pos), clock(dur))
+	if p.timeLbl.Text != text {
+		p.timeLbl.SetText(text)
+	}
 	if dur > 0 {
 		p.seek.SetFraction(float32(pos) / float32(dur))
 	}
@@ -244,11 +282,43 @@ func (p *Pane) SetProgress(pos, dur int64) {
 
 // SetRateBadge mirrors the effective rate.
 func (p *Pane) SetRateBadge(r float64) {
-	p.badge.SetText(fmt.Sprintf("%.2f×", r))
+	text := fmt.Sprintf("%.2f×", r)
+	if p.badge.Text != text {
+		p.badge.SetText(text)
+	}
+}
+
+// SetPendingSeek asks the 5Hz loop to seek to pos as soon as the duration is
+// known (history restore). Written from the UI thread, consumed by the ticker.
+func (p *Pane) SetPendingSeek(pos int64) { p.pendingSeek.Store(pos) }
+
+// takePendingSeek returns and clears the pending position.
+func (p *Pane) takePendingSeek() int64 { return p.pendingSeek.Swap(0) }
+
+// SetBaseRateDisplay reflects the pane's base rate in its own dropdown. It is
+// called when the global speed changes, so the two controls cannot disagree.
+// The option string is used as-is (the list is user editable), matched by value.
+func (p *Pane) SetBaseRateDisplay(r float64) {
+	for _, opt := range p.rateSel.Options {
+		v, ok := parseRate(opt)
+		if !ok || math.Abs(v-r) > 0.0001 {
+			continue
+		}
+		if p.rateSel.Selected == opt {
+			return
+		}
+		p.rateSyncing = true
+		p.rateSel.SetSelected(opt)
+		p.rateSyncing = false
+		return
+	}
 }
 
 // SetPlaying updates the play glyph.
 func (p *Pane) SetPlaying(playing bool) {
+	if p.playing == playing {
+		return
+	}
 	p.playing = playing
 	if playing {
 		p.playBtn.SetText("Ⅱ")
@@ -261,11 +331,26 @@ func (p *Pane) SetPlaying(playing bool) {
 func (p *Pane) Image() *canvas.Image { return p.image }
 
 // SetFrame paints one decoded video frame.
+//
+// The frame is copied into a per-pane buffer that never changes address or size
+// (until the pane itself is resized): Fyne uploads the pixels on every Refresh,
+// and a brand-new image object each frame made the texture churn, which showed
+// up as flicker on wide panes.
 func (p *Pane) SetFrame(img image.Image) {
 	if img == nil {
 		return
 	}
-	p.image.Image = img
+	b := img.Bounds()
+	if b.Dx() <= 0 || b.Dy() <= 0 {
+		return
+	}
+	if p.frame == nil || p.frame.Rect.Dx() != b.Dx() || p.frame.Rect.Dy() != b.Dy() {
+		p.frame = image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	}
+	if p.image.Image != p.frame {
+		p.image.Image = p.frame
+	}
+	draw.Draw(p.frame, p.frame.Rect, img, b.Min, draw.Src)
 	if !p.image.Visible() {
 		p.image.Show()
 	}

@@ -1,0 +1,15 @@
+# DESIGN.lock — ui-and-playback-fixes
+
+```yaml
+design: .docs/design/ui-and-playback-fixes/variant-a-modal.html
+sha256: 1bc5f60bc544171dab355162629cc7a21dca8b557ca34de0447dd3aa61fb8841
+viewport: 1440x900
+dpr: 1
+theme: dark-neutral (#17181A bg / #1A1C1F chrome / #1E2023 pane / #2A2D31 line / #D7D9DD text / #8A8F98 muted / #5B8CFF accent)
+font: system-ui / Noto Sans CJK SC
+fixture: 4-up stage behind the panel; files 8 行（2 目录 + 6 视频）、history 5 条、settings 3 项
+coverage: 只覆盖「打开视频 / 历史 / 设置」三个面板（居中浮层）、工具栏（含「叠加 − 步长 + 当前值」组与「≡ 历史 3」）与舞台背景；画格 HUD 与画面为背景示意；未覆盖 hover / 键盘焦点 / 空历史态 / 打开视频的禁用态（实现按 UI-SPEC §2.1/§2.2 的既有条款处理）
+approved_at: 2026-11-28T18:58
+approved_by: 用户
+approved_quote: 「1使用A吧」
+```

@@ -16,7 +16,8 @@ func (f *fake) Open(string) error  { return nil }
 func (f *fake) Close() error       { return nil }
 func (f *fake) Play() error        { f.paused = false; return f.err("play") }
 func (f *fake) Pause() error       { f.paused = true; return f.err("pause") }
-func (f *fake) Paused() bool       { return f.paused }
+func (f *fake) Paused() bool        { return f.paused }
+func (f *fake) Ended() bool         { return f.dur > 0 && f.pos >= f.dur }
 func (f *fake) Position() int64    { return f.pos }
 func (f *fake) Duration() int64    { return f.dur }
 func (f *fake) Rate() float64      { return f.rate }

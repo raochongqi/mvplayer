@@ -41,6 +41,9 @@ type Player interface {
 	Play() error
 	Pause() error
 	Paused() bool
+	// Ended reports that playback reached the end of the file and the player is
+	// holding the last frame (keep-open). Play() restarts from 0 in that state.
+	Ended() bool
 	// Seek moves to an absolute position; implementations clamp to the file.
 	SeekTo(ms int64) error
 	Position() int64 // ms

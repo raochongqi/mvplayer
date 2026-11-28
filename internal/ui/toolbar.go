@@ -7,10 +7,12 @@ import (
 )
 
 // toolbar lays its three groups out on one strict horizontal line: every item
-// is centred vertically at (height-itemHeight)/2, the left group hugs the left
-// edge, the right group the right edge and the middle group is centred on the
-// window. Fyne's HBox top-aligns children, which is what made the toolbar look
-// crooked.
+// is centred vertically, the left group hugs the left edge, the right group the
+// right edge and the middle group is centred on the window. Fyne's HBox
+// top-aligns children, which is what made the toolbar look crooked.
+//
+// The bar is 49px tall and ends with a 1px rule, exactly as in the approved
+// design (approved.png: bar from y=0, rule at y≈49, panes from y=50).
 type toolbar struct {
 	widget.BaseWidget
 
@@ -18,7 +20,8 @@ type toolbar struct {
 	mid   []fyne.CanvasObject
 	right []fyne.CanvasObject
 
-	bg *canvas.Rectangle
+	bg   *canvas.Rectangle
+	rule *canvas.Rectangle
 }
 
 // NewToolbar builds the bar; items keep their own MinSize, so wrap fixed-width
@@ -26,18 +29,19 @@ type toolbar struct {
 func NewToolbar(left, mid, right []fyne.CanvasObject) *toolbar {
 	t := &toolbar{left: left, mid: mid, right: right}
 	t.bg = canvas.NewRectangle(ColorChrome)
+	t.rule = canvas.NewRectangle(ColorLine)
 	t.ExtendBaseWidget(t)
 	return t
 }
 
 const (
-	toolbarHeight float32 = 44
+	toolbarHeight float32 = 49
 	toolbarPad    float32 = 12
 	toolbarGap    float32 = 8
 )
 
 func (t *toolbar) CreateRenderer() fyne.WidgetRenderer {
-	objs := []fyne.CanvasObject{t.bg}
+	objs := []fyne.CanvasObject{t.bg, t.rule}
 	objs = append(objs, t.left...)
 	objs = append(objs, t.mid...)
 	objs = append(objs, t.right...)
@@ -63,8 +67,18 @@ func groupWidth(items []fyne.CanvasObject) (w, h float32) {
 	return w, h
 }
 
+// centreY is the shared vertical centre of every item: the row above the 1px
+// rule. Deriving it once is what keeps the text baselines of chips, labels and
+// selects on the same line.
+func centreY(size fyne.Size, h float32) float32 {
+	return (size.Height - 1 - h) / 2
+}
+
 func (r *toolbarRenderer) Layout(size fyne.Size) {
 	r.t.bg.Resize(size)
+	r.t.rule.Move(fyne.NewPos(0, size.Height-1))
+	r.t.rule.Resize(fyne.NewSize(size.Width, 1))
+
 	midW, _ := groupWidth(r.t.mid)
 	// middle group centred on the window
 	x := (size.Width - midW) / 2
@@ -74,7 +88,7 @@ func (r *toolbarRenderer) Layout(size fyne.Size) {
 			x += toolbarGap
 		}
 		o.Resize(fyne.NewSize(m.Width, m.Height))
-		o.Move(fyne.NewPos(x, (size.Height-m.Height)/2))
+		o.Move(fyne.NewPos(x, centreY(size, m.Height)))
 		x += m.Width
 	}
 	// left group
@@ -85,7 +99,7 @@ func (r *toolbarRenderer) Layout(size fyne.Size) {
 			x += toolbarGap
 		}
 		o.Resize(fyne.NewSize(m.Width, m.Height))
-		o.Move(fyne.NewPos(x, (size.Height-m.Height)/2))
+		o.Move(fyne.NewPos(x, centreY(size, m.Height)))
 		x += m.Width
 	}
 	// right group, laid out right-to-left
@@ -95,7 +109,7 @@ func (r *toolbarRenderer) Layout(size fyne.Size) {
 		m := o.MinSize()
 		x -= m.Width
 		o.Resize(fyne.NewSize(m.Width, m.Height))
-		o.Move(fyne.NewPos(x, (size.Height-m.Height)/2))
+		o.Move(fyne.NewPos(x, centreY(size, m.Height)))
 		x -= toolbarGap
 	}
 }
@@ -105,6 +119,8 @@ func (r *toolbarRenderer) MinSize() fyne.Size { return fyne.NewSize(320, toolbar
 func (r *toolbarRenderer) Refresh() {
 	r.t.bg.FillColor = ColorChrome
 	r.t.bg.Refresh()
+	r.t.rule.FillColor = ColorLine
+	r.t.rule.Refresh()
 	for _, o := range r.objects {
 		o.Refresh()
 	}

@@ -37,22 +37,28 @@ func TestShortcutArrowsSeekTenSeconds(t *testing.T) {
 	}
 }
 
-func TestMultiPickerListsVideos(t *testing.T) {
-	app, _ := newTestApp(t)
-	p := newMultiPicker(app.win, nil)
-	p.navigate(storage.NewFileURI(mediaDirPath()))
-	n := 0
-	for _, e := range p.entries {
-		if !isDir(e) {
-			n++
-		}
+func TestPickerListsVideos(t *testing.T) {
+	m := newPickerModel()
+	if err := m.navigate(storage.NewFileURI(mediaDirPath())); err != nil {
+		t.Fatalf("navigate: %v", err)
 	}
-	if n < 4 {
+	if n := m.videoCount(); n < 4 {
 		t.Fatalf("picker listed %d videos, want >=4", n)
 	}
-	for _, e := range p.entries {
+	for _, e := range m.entries {
 		if isDir(e) && e.Name() == "" {
 			t.Fatal("empty dir name")
 		}
+	}
+	// ticking and unticking updates the selection set, and chosen() stays sorted
+	m.toggle(testFiles()[1])
+	m.toggle(testFiles()[0])
+	got := m.chosen()
+	if len(got) != 2 || got[0] > got[1] {
+		t.Fatalf("chosen=%v want two sorted paths", got)
+	}
+	m.toggle(testFiles()[0])
+	if got := m.chosen(); len(got) != 1 {
+		t.Fatalf("chosen after untick=%v want 1", got)
 	}
 }

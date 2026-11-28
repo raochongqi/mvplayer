@@ -29,6 +29,7 @@ func (f *fakeVideo) Close() error               { return nil }
 func (f *fakeVideo) Play() error                { f.paused = false; return nil }
 func (f *fakeVideo) Pause() error               { f.paused = true; return nil }
 func (f *fakeVideo) Paused() bool               { return f.paused }
+func (f *fakeVideo) Ended() bool                { return f.pos >= 600000 }
 func (f *fakeVideo) SeekTo(ms int64) error        { f.pos = ms; return nil }
 func (f *fakeVideo) Position() int64            { return f.pos }
 func (f *fakeVideo) Duration() int64            { return 600000 }
