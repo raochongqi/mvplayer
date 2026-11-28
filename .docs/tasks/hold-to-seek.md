@@ -260,11 +260,30 @@ app-head.go  theme-head.go
 
 ### 3.1 第 1 轮
 
-```
-F1(P0) <file:line> | repro: <命令/测试> | 期望: <…> | 实际: <…> | 影响: <用户会怎样>
-```
+判定：可合并
+P0：0　P1：0　P2：0　P3：5（不打回）
 
-没有 finding 就写「无」。判定：<可合并 / 需修>（不要预填一个结论；预填的 finding 和结论会被当成真的读）
+已测：
+  C1 验收对账   过。AC1–AC10 每条都有测试（AC1 断言两画格 30_000/40_000 同步前移、AC3 松手后超时无 tick 且位置不动、AC5 两路各自夹紧 600_000/30_000）；AC4 点名的既有 `TestShortcutArrowsSeekTenSeconds` 未被改动（`git diff 573a17d..HEAD -- internal/ui/interaction_test.go` 为空）。
+  C2 变异抽查   4 条全红：①`holdSeek` 加「按下即跳」→ `TestHoldRightRepeatsAfterDelay` `pane 0 pos=40000, want 30000`；②删「ticks==0 才补跳」→ `TestTapJumpsOnce` `pos=20000 after tap`；③删「holdDir==dir 忽略系统重复」→ `TestAutoRepeatKeydownWhileHeldIsIgnored` + `TestHoldKeepsCadenceWhileOSRepeatsArrive` 红；④删 `holdseek.go:51 go a.repeatHold(...)` → `repeat did not fire`（3s 超时）。每次 `git checkout -- <文件>` 后 `git status --porcelain -- <文件>` 为空，收尾全树为空。
+  C3 接线       `holdseek.go:51` 是重复的接线（删了红，已测）。`app.go:124 c.SetOnKeyUp(app.onKeyUp)` 是生产唯一入口，删掉后 `go test ./internal/ui -count=1` 仍全绿 → 见 F1（有真机 trace 兜底，不打回）。
+  C4 静默路径   §2.5-5 三条逐条核过：驱动无 key-up → `holdSeek` 降级（`TestHoldFallsBackWithoutKeyUp`）；焦点被控件拿走 → `holdTick` 自动停（`TestFocusMoveStopsHold`）；丢 key-up → 其它键 `stopHold`，且 fyne v2.8.2 `internal/driver/glfw/window.go` 在窗口失焦时确实调 `OnExitedForeground`，`app.go:127` 那行有效。
+  C5 话术核对   §2.1/§2.2/§2.5 的行号（holdseek.go 24/58/81/97/116/138、app.go 66–74/91/124–127/490/563）、`+33 −4`、145/250 行、11 条用例、gofmt 12 文件基线（`git archive` 基线树跑 `gofmt -l` 恰好同 12 个文件；当前 `app.go` 的 gofmt hunk 与基线是同一条字段对齐）、`holdEvery=500ms`/`holdStepMs=10_000`、探针 `RESULT: test canvas does NOT implement desktop.Canvas`、fyne 两条行为（key repeat 落到 TypedKey；key-up 交给聚焦控件、否则 canvas）全部命中，无虚构。
+  C6 复跑门禁   `go vet ./internal/...` exit 0；`go test ./internal/ui -run "Hold|Tap|Shortcut|AutoRepeat|OtherKey|FocusMove" -v` 12 条全 PASS；同选择器 `-count=10` 稳定；`-race` ok 2.68s；`go test ./internal/...` 四包全 ok；两个新文件 `gofmt -l` 空。（未跑 `-tags mpv`：本次未触及 cgo/mpv 路径。）
+  C7 真机截图   有。两画格 HUD 01:34→02:07（两路各 +33s）、轻点 00:00:03.067→00:00:13.933；我重算 `trace.csv`：6006ms 内 11 跳，10 个间隔合计 5017ms（均值 501.7ms，与 500ms 标称一致；抖动来自 5Hz 采样 + 每像素 127ms 量化），首跳出现在 619ms（确认无按下即跳），松手后 0 次 +10s 跳转。
+  D1 设计一致   N/A：§1.1 写「外观：无」；diff 不含 widget/theme 改动，只有按键分发与新增私有实现，无可比对的外观差异。
+  C8 模块边界与抽象 过：只动 `internal/ui`，无新导出符号、无跨模块 import（holdseek.go 只 import time/fyne）；§1.4 声明的「缝」= `holdSeek`/`releaseHold`/`stopHold`（holdseek.go:24/58/81）真实存在；`onKey` 里两处 `seekAll(±10_000)` 旧调用点已删，10s 收敛到 `holdStepMs` 一处；层依赖门禁本仓为「—」。
+
+findings：
+
+F1(P3) internal/ui/app.go:124 | repro: 删掉 `c.SetOnKeyUp(app.onKeyUp)` 后 `go test ./internal/ui -count=1` | 期望: 至少一条测试红 | 实际: `ok mvplayer/internal/ui 2.058s`，全绿 | 影响: 生产 key-up 接线只由真机 trace 证明（release_at=6006ms、之后 0 跳），测试钉不住；已在 §2.5-2 申报，不打回。
+F2(P3) 证据链（build/mvplayer.exe ↔ trace.csv/two-pane）| repro: `Get-Item build/mvplayer.exe` → 2026/11/28 22:45:06；真机截图 23:45–23:46、trace 00:03、两画格 00:10；`holdseek.go` 在 00:17 因变异回写 | 期望: 证据来自最终源码 | 实际: 二进制早于最后一次写盘，逐字节对应不可验证；行为指纹（首跳 0.5s、11 跳/6006ms、松手即停、两路同步）与源码一致 | 影响: 无用户可见差异；建议定稿后重建一次再留证。
+F3(P3) §1.4 字段清单 vs internal/ui/app.go:66–74 | repro: 对照 `holdMu/holdDelay/holdTicks/holdEnabled/onRepeat` | 期望: 计划里的字段名与数量与实际一致 | 实际: 计划写 `holdMu/holdDir/holdStop/holdEvery`（`holdEvery` 实际是常量 holdseek.go:11），实际字段为 holdMu/holdDir/holdTicks/holdStop/holdDelay/holdEnabled/onRepeat（§2.1 已如实记录）| 影响: 照 §1.4 去找 `holdEvery` 字段会找不到。
+F4(P3) internal/ui/app.go:72–74 `onRepeat` | repro: `Select-String -Path internal\ui\*.go -Pattern onRepeat` | 期望: 测试观察点与生产状态分开 | 实际: 生产 `App` 多了一个仅测试写入的字段（生产恒 nil），与既有包级 `doAsync`（playback.go:14）的做法不一致 | 影响: 无功能影响；后续易被误当生产钩子。
+F5(P3) .docs/design/tech-stack-research/UI-SPEC.md:90 | repro: 读 §6 键盘表 + 底栏提示 | 期望: 规格能反映「按住重复」| 实际: spec 与底栏仍只写单次 ±10s，新行为只记录在任务文档 §1.9/§2.6 | 影响: 无；建议随下次文档任务在 §6 补一句。
+
+最重的一条：F1——生产 key-up 接线没有任何测试守护；它一旦断掉，按住会停不下来（仍有其它键 / 失焦 / 焦点检查三道安全网）。
+修完回看：无（可合并）。若要顺手修 P3：只看 F1（补一个 fake `desktop.Canvas` 用例）与 F2（定稿后重建留证）。
 
 ---
 
