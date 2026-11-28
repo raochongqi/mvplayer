@@ -318,21 +318,27 @@ gaps: 599 400 600 400 593 406 601 404 595 600 401 ms（5Hz 量化在 400/600 间
 
 ## §5 收尾
 
-<!-- parent 写。 -->
-
-- 闸口记录：<G1 通过 … G3 第 n 轮可合并>
-- 裁定：<偏离申报 / 越界 / 无>
-- 合并：`<commit>`，`Review: <审核者标识，从 §3 标题抄：优先会话 id，否则 名字@时间>`
-- 合并后门禁：<绿 / 红 + 处置>
-- 清理：<worktree / 分支 已删，附 list 输出>
-- 遗留：<进队列的编号 + 去向>
+- 闸口记录：
+  - G1 规划：`check-alignment.ps1 --verify-refs` exit 0（7 条要求可追溯），定级 T2。
+  - 需求裁定（用户 2026-11-28T22:29）：「a先等0.5s， b随便你，这两个都是测试视频」——按下后先等 0.5s 再跳第一次；测试片由 parent 指定 `C:\Users\1\Desktop\mov_bbb.mp4`，若不够长由 owner 在容器内生成 3 分钟测试 mkv（不进仓库）。
+  - G3 第 1 轮：**可合并**（P0 0 / P1 0 / P2 0 / P3 5，不打回）。
+- 裁定：
+  - 行为变化已知悉并接受：轻点时的单次跳转发生在**松手那一刻**（因为按下后需先等 0.5s）。用户 2026-11-29T07:41 回「我了解了，可以合并」。
+  - 审核者标识用 agent 名 + 派发时间：harness 未向 owner 暴露审核者会话 uuid（`DSH_SESSION_ID` 只给本会话，`list_agents` 只给名字），故 §3 标题与合并信息写 `reviewer-1@2026-11-29T00:40+08:00`，非 uuid，未编造。
+- 合并：`e7908b3`，`Review: reviewer-1@2026-11-29T00:40+08:00`
+- 合并后门禁：绿。main 上跑 `scripts/build-windows-docker.ps1`（容器内 `go vet` 两套 tag + 四包测试 + Windows 交叉编译 `-tags mpv` + PE/依赖校验）exit 0；`git status` 空。
+- 清理：owner2 删掉 `.dsh-tmp/hold-to-seek/` 35 个文件（43,116,318 B：测试片、真机截图、trace、脚本），`.docs/` 无截图混入；构建容器均为 `--rm`，无悬空容器。worktree `F:/programing/wt/hold-to-seek` 与分支 `task/hold-to-seek` 已删，`git worktree list` 只剩 `F:/programing/mvplayer  e7908b3 [main]`，`task/*` 分支数 0。
+- 遗留（进队列，均不阻塞）：
+  1. 生产环境 key-up 接线没有自动测试，只由真机构建验证；三道安全网（下拉、失焦、其它键）有单测。
+  2. 测试钩子 `onRepeat` 挂在生产结构体上，属可接受的侵入，长期可收进测试文件。
+  3. UI-SPEC §6 未记「按住重复」这条交互（该文件带 DESIGN.lock，不适合顺手改），下次动设计件时补。
 
 ### 交接块（parent 换人/上下文耗尽时接这五行）
 
 ```
-停在：<G2 第 3 步 / G3 待复审>
-已批：<设计锁 hash 与批准时间>
-未做：<下一步动作，一条命令>
-勿动：<本任务禁区>
+停在：已完成并合入 main（e7908b3）；未推送，等用户指令
+已批：无设计锁（本任务不改外观）；行为裁定见上：按下先等 0.5s、轻点在松手时跳
+未做：git push origin main（用户明确发话才做）
+勿动：internal/player/engine_mpv.go 的 cgo 指令；internal/ui 的按键处理不要接第二处重复逻辑
 文档：.docs/tasks/hold-to-seek.md §0–§5
 ```

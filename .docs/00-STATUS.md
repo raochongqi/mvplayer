@@ -6,6 +6,7 @@
 |---|---|---|---|
 | tech-stack-research | T3 | 已完成并合入 main（`86d053e`）；已推送（`760c9ca`，CI 两作业全绿）；真机剩余验证见下 | `.docs/tasks/tech-stack-research.md` |
 | ui-and-playback-fixes | T3（分两期走 T2，用户要求一次做完） | 已合并 main（`e7c4034`，`Review: 4fcba16e…`）；**未推送**；用户已真机点过本轮 6 项，剩余验证见下 | `.docs/tasks/ui-and-playback-fixes.md` |
+| hold-to-seek | T2 | 已合并 main（`e7908b3`，`Review: reviewer-1@2026-11-29T00:40+08:00`）；**未推送**；用户已真机按键验收 | `.docs/tasks/hold-to-seek.md` |
 
 ## 项目概况
 
