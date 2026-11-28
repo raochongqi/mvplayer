@@ -29,7 +29,19 @@ func (s *stub) Open(path string) error {
 	return nil
 }
 func (s *stub) Close() error { return nil }
-func (s *stub) Play() error  { s.mu.Lock(); defer s.mu.Unlock(); s.paused = false; s.started = time.Now(); return nil }
+
+// Play starts playback; when the stub already played to its end it restarts from
+// 0, mirroring what the libmpv engine does with keep-open.
+func (s *stub) Play() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current() >= stubDuration {
+		s.pos, s.base = 0, 0
+	}
+	s.paused = false
+	s.started = time.Now()
+	return nil
+}
 func (s *stub) Pause() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -41,11 +53,26 @@ func (s *stub) Pause() error {
 	return nil
 }
 func (s *stub) Paused() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.paused }
+
+// Ended reports that the stub played to its (synthetic) duration.
+func (s *stub) Ended() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current() >= stubDuration
+}
+
 func (s *stub) current() int64 {
-	if s.paused {
-		return s.pos
+	v := s.pos
+	if !s.paused {
+		v = s.base + int64(time.Since(s.started).Seconds()*1000*s.rate)
 	}
-	return s.base + int64(time.Since(s.started).Seconds()*1000*s.rate)
+	if v > stubDuration {
+		v = stubDuration
+	}
+	if v < 0 {
+		v = 0
+	}
+	return v
 }
 func (s *stub) SeekTo(ms int64) error {
 	s.mu.Lock()
@@ -57,7 +84,10 @@ func (s *stub) SeekTo(ms int64) error {
 	return nil
 }
 func (s *stub) Position() int64 { s.mu.Lock(); defer s.mu.Unlock(); return s.current() }
-func (s *stub) Duration() int64 { return 600_000 }
+func (s *stub) Duration() int64 { return stubDuration }
+
+// stubDuration is the synthetic length of the in-memory engine (10 minutes).
+const stubDuration int64 = 600_000
 func (s *stub) SetRate(r float64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

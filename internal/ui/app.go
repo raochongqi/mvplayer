@@ -4,15 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"fyne.io/fyne/v2/canvas"
-
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
@@ -37,36 +35,44 @@ type App struct {
 	overlay     float64
 	overlayStep float64
 	globalStep  int
-	layoutBtns map[layout.Layout]*layoutButton
-	layoutBox  *fyne.Container
-	pauseBtn   *chipButton
-	speedSel   *widget.Select
-	stepSel    *widget.Select
-	rateLbl    *widget.Label
-	root       *fyne.Container
-	statusLbl  *widget.Label
-	factory    func() (player.Player, error)
-	settings   Settings
+	layoutBtns  map[layout.Layout]*layoutButton
+	layoutBox   *fyne.Container
+	pauseBtn    *chipButton
+	histBtn     *chipButton
+	speedSel    *widget.Select
+	stepSel     *widget.Select
+	overlaySel  *widget.Select
+	valueChip   *chipButton
+	panel       *panelHost
+	root        *fyne.Container
+	statusLbl   *widget.Label
+	factory     func() (player.Player, error)
+	settings    Settings
 	settingsPath string
-	stop       chan struct{}
-	stopOnce   sync.Once
+	lastHistSave time.Time
+	stop        chan struct{}
+	stopOnce    sync.Once
+
+	// mu guards everything the playback goroutines read: the published pane
+	// list, the settings snapshot and the history store.
+	mu     sync.RWMutex
+	active []renderPane
 }
 
-// New builds the application UI on top of the given window.
 func New(a fyne.App, w fyne.Window, histPath string) *App {
 	app := &App{
-		fyneApp:    a,
-		win:        w,
-		stage:      NewStage(),
-		ctrl:       player.NewController(),
-		hist:       history.New(),
-		histPath:   histPath,
+		fyneApp:     a,
+		win:         w,
+		stage:       NewStage(),
+		ctrl:        player.NewController(),
+		hist:        history.New(),
+		histPath:    histPath,
 		overlay:     0,
 		overlayStep: 0.25,
 		globalStep:  10,
-		layoutBtns: map[layout.Layout]*layoutButton{},
-		stop:       make(chan struct{}),
-		factory:    player.NewDefault,
+		layoutBtns:  map[layout.Layout]*layoutButton{},
+		stop:        make(chan struct{}),
+		factory:     player.NewDefault,
 	}
 	if s, err := history.Load(histPath); err == nil {
 		app.hist = s
@@ -88,8 +94,13 @@ func New(a fyne.App, w fyne.Window, histPath string) *App {
 	}
 	app.stage.SetPanes(app.panes)
 	app.stage.SetLayout(layout.One)
+	app.panel = newPanelHost(app, app.stage)
+	app.lastHistSave = time.Now()
 
-	app.root = container.NewBorder(app.buildToolbar(), app.buildFooter(), nil, nil, app.stage)
+	// Fyne insets window content by theme.Padding() unless the window says
+	// otherwise; the approved design has the bar and panes flush with the edge.
+	w.SetPadded(false)
+	app.root = newRootLayout(app.buildToolbar(), app.buildFooter(), app.panel.root)
 	w.SetContent(app.root)
 	w.SetOnDropped(app.onDropped)
 	w.Canvas().SetOnTypedKey(app.onKey)
@@ -97,15 +108,14 @@ func New(a fyne.App, w fyne.Window, histPath string) *App {
 		app.persistHistory()
 		w.Close()
 	})
-	go app.tick()
-	go app.renderLoop()
+	app.refreshHistoryChip()
 	return app
 }
 
 func (a *App) buildToolbar() fyne.CanvasObject {
 	openBtn := newChip("＋ 打开视频", a.openDialog)
 	openBtn.SetPrimary(true)
-	histBtn := newChip("≡ 历史", a.showHistory)
+	a.histBtn = newChip("≡ 历史", a.showHistory)
 
 	a.layoutBox = container.NewHBox()
 	for _, l := range layout.All {
@@ -125,29 +135,29 @@ func (a *App) buildToolbar() fyne.CanvasObject {
 	a.stepSel.SetSelected("10s")
 	a.pauseBtn = newChip("Ⅱ 全部暂停", a.toggleAll)
 
-	a.rateLbl = widget.NewLabel("基线 1.00×　叠加 +0.00")
-	a.speedSel = widget.NewSelect(presetRates(), nil)
-	a.speedSel.SetSelected("1.0×")
-	a.speedSel.OnChanged = func(s string) {
+	a.speedSel = widget.NewSelect(presetRates(), func(s string) {
 		if r, ok := parseRate(s); ok {
 			a.setAllRates(r)
 		}
-	}
+	})
+	a.speedSel.SetSelected("1.0×")
+
 	minusBtn := newChip("−", func() { a.nudgeAllRates(-a.overlayStep) })
 	plusBtn := newChip("＋", func() { a.nudgeAllRates(a.overlayStep) })
-
-	settingsBtn := newChip("⚙", a.showSettings)
-
-	overlayStepSel := widget.NewSelect([]string{"0.1", "0.25", "0.5", "1.0"}, func(s string) {
+	a.overlaySel = widget.NewSelect([]string{"0.1", "0.25", "0.5", "1.0"}, func(s string) {
 		if v, err := strconv.ParseFloat(s, 64); err == nil {
 			a.overlayStep = v
 		}
 	})
-	overlayStepSel.SetSelected("0.25")
+	a.overlaySel.SetSelected("0.25")
+	a.valueChip = newChip(overlayLabel(a.overlay), nil)
+	a.valueChip.SetAccentFill(true)
+
+	settingsBtn := newChip("⚙", a.showSettings)
 
 	sep := canvas.NewRectangle(ColorLine)
 	sep.SetMinSize(fyne.NewSize(1, 22))
-	leftItems := []fyne.CanvasObject{openBtn, histBtn, sep, a.layoutBox}
+	leftItems := []fyne.CanvasObject{openBtn, a.histBtn, sep, a.layoutBox}
 	midItems := []fyne.CanvasObject{
 		widget.NewLabel("全局"), prevBtn,
 		container.NewGridWrap(fyne.NewSize(58, 26), a.stepSel), nextBtn, a.pauseBtn,
@@ -155,11 +165,10 @@ func (a *App) buildToolbar() fyne.CanvasObject {
 	rightItems := []fyne.CanvasObject{
 		widget.NewLabel("全局倍速"), container.NewGridWrap(fyne.NewSize(66, 26), a.speedSel),
 		widget.NewLabel("叠加"), minusBtn,
-		container.NewGridWrap(fyne.NewSize(54, 26), overlayStepSel), plusBtn,
-		a.rateLbl, settingsBtn,
+		container.NewGridWrap(fyne.NewSize(54, 26), a.overlaySel), plusBtn,
+		a.valueChip, settingsBtn,
 	}
 	return NewToolbar(leftItems, midItems, rightItems)
-
 }
 
 func (a *App) buildFooter() fyne.CanvasObject {
@@ -169,19 +178,20 @@ func (a *App) buildFooter() fyne.CanvasObject {
 	return container.NewStack(canvas.NewRectangle(ColorChrome), container.NewPadded(row))
 }
 
-// Start restores the window size and shows it.
+// Start restores the window size, starts the playback loops and shows the window.
+//
+// The loops live here rather than in New() so tests can drive the app
+// synchronously: Fyne's test driver runs fyne.Do inline on the calling goroutine,
+// which would make an early render loop race with the test itself.
 func (a *App) Start() {
 	a.refreshLayoutButtons()
+	go a.tick()
+	go a.renderLoop()
 	a.win.ShowAndRun()
 }
 
 func (a *App) openDialog() {
-	p := newMultiPicker(a.win, func(paths []string) {
-		for _, path := range paths {
-			a.AddFile(path)
-		}
-	})
-	p.Show()
+	a.panel.showFiles()
 }
 
 // AddFile adds one video to the first empty pane.
@@ -211,17 +221,38 @@ func (a *App) AddFile(path string) {
 	pane := a.panes[idx]
 	pane.pl = eng
 	pane.SetFile(path)
-	pane.SetRateBadge(1.0)
 	pane.SetPlaying(true)
+	a.applyRate(pane)
 	if st, err := fileStat(path); err == nil {
-		if e, ok := a.hist.Get(path, st.size, st.mtime); ok && e.PositionMs > 0 {
-			pane.pendingSeek = e.PositionMs
+		a.mu.RLock()
+		e, known := a.hist.Get(path, st.size, st.mtime)
+		a.mu.RUnlock()
+		switch {
+		case known && resumable(e):
+			pane.SetPendingSeek(e.PositionMs)
+		case known:
+			// A file that was left at its end starts over instead of opening on
+			// the last frame; the entry itself is left untouched.
+		case a.historyEnabled():
+			// List a never-seen file in the history panel right away.
+			a.mu.Lock()
+			a.hist.Put(history.Entry{
+				Path:       path,
+				Size:       st.size,
+				ModTime:    st.mtime,
+				DurationMs: eng.Duration(),
+				UpdatedAt:  history.Now(),
+			})
+			a.mu.Unlock()
 		}
 	}
 	_ = eng.Play()
 	a.stage.SetPanes(a.visiblePanes())
 	a.relayoutForCount()
 	a.refreshLayoutButtons()
+	a.refreshHistoryChip()
+	a.refreshRateUI()
+	a.publishPanes()
 }
 
 // visiblePanes returns the filled panes in display order. The stage must only
@@ -276,6 +307,7 @@ func (a *App) refreshLayoutButtons() {
 }
 
 func (a *App) removePane(p *Pane) {
+	a.recordPane(p)
 	if p.pl != nil {
 		_ = p.pl.Close()
 		a.ctrl.RemoveAt(a.playerIndex(p.pl))
@@ -291,6 +323,10 @@ func (a *App) removePane(p *Pane) {
 	a.stage.SetPanes(a.visiblePanes())
 	a.relayoutForCount()
 	a.refreshLayoutButtons()
+	a.saveHistory()
+	a.refreshHistoryChip()
+	a.refreshRateUI()
+	a.publishPanes()
 }
 
 func (a *App) playerIndex(pl player.Player) int {
@@ -305,14 +341,16 @@ func (a *App) playerIndex(pl player.Player) int {
 func (a *App) setPaneRate(p *Pane, rate float64) {
 	p.baseRate = rate
 	a.applyRate(p)
+	a.refreshRateUI()
 }
 
 // applyRate pushes clamp(base+overlay) to the engine and the badge.
 func (a *App) applyRate(p *Pane) {
+	p.SetBaseRateDisplay(p.baseRate)
 	if p.pl == nil {
 		return
 	}
-	eff := player.ClampRate(p.baseRate + a.overlay)
+	eff := effectiveRate(p.baseRate, a.overlay)
 	_ = p.pl.SetRate(eff)
 	p.SetRateBadge(eff)
 }
@@ -325,6 +363,8 @@ func (a *App) togglePane(p *Pane) {
 		_ = p.pl.Play()
 	} else {
 		_ = p.pl.Pause()
+		a.recordPane(p)
+		a.saveHistory()
 	}
 }
 
@@ -364,6 +404,8 @@ func (a *App) toggleAll() {
 	paused, _ := a.ctrl.ToggleAll()
 	if paused {
 		a.pauseBtn.SetText("▶ 全部播放")
+		a.recordHistory()
+		a.saveHistory()
 	} else {
 		a.pauseBtn.SetText("Ⅱ 全部暂停")
 	}
@@ -378,17 +420,11 @@ func (a *App) setAllRates(r float64) {
 			a.applyRate(p)
 		}
 	}
-	a.refreshRateLabel()
+	a.refreshRateUI()
 }
 
 func (a *App) nudgeAllRates(delta float64) {
-	a.overlay = clampOverlay(a.overlay + delta)
-	for _, p := range a.panes {
-		if p.Path != "" {
-			a.applyRate(p)
-		}
-	}
-	a.refreshRateLabel()
+	a.setOverlay(a.overlay + delta)
 }
 
 func clampOverlay(v float64) float64 {
@@ -401,12 +437,6 @@ func clampOverlay(v float64) float64 {
 	return v
 }
 
-func (a *App) refreshRateLabel() {
-	if a.rateLbl != nil {
-		a.rateLbl.SetText(fmt.Sprintf("叠加 %+.2f×", a.overlay))
-	}
-}
-
 // rateLists renders the base and effective rate lists for the status bar.
 func (a *App) rateLists() (string, string) {
 	var bases, effs []string
@@ -415,72 +445,12 @@ func (a *App) rateLists() (string, string) {
 			continue
 		}
 		bases = append(bases, fmt.Sprintf("%.2f×", p.baseRate))
-		effs = append(effs, fmt.Sprintf("%.2f×", player.ClampRate(p.baseRate+a.overlay)))
+		effs = append(effs, fmt.Sprintf("%.2f×", effectiveRate(p.baseRate, a.overlay)))
 	}
 	return strings.Join(bases, " / "), strings.Join(effs, " / ")
 }
 
-func (a *App) persistHistory() {
-	if !a.settings.History {
-		return
-	}
-	for _, p := range a.panes {
-		if p.Path == "" || p.pl == nil {
-			continue
-		}
-		pl := p.pl
-		st, err := fileStat(p.Path)
-		if err != nil {
-			continue
-		}
-		a.hist.Put(history.Entry{
-			Path:       p.Path,
-			Size:       st.size,
-			ModTime:    st.mtime,
-			PositionMs: pl.Position(),
-			DurationMs: pl.Duration(),
-			UpdatedAt:  history.Now(),
-		})
-	}
-	a.hist.Prune(200)
-	_ = a.hist.Save(a.histPath)
-}
-
-func (a *App) showSettings() {
-	rates := widget.NewEntry()
-	rates.SetText(strings.Join(a.settings.Rates, ", "))
-	steps := widget.NewEntry()
-	steps.SetText(strings.Join(a.settings.Steps, ", "))
-	hist := widget.NewCheck("记录播放历史", nil)
-	hist.SetChecked(a.settings.History)
-	form := widget.NewForm(
-		widget.NewFormItem("倍速列表", rates),
-		widget.NewFormItem("跳转档位", steps),
-		widget.NewFormItem("历史", hist),
-	)
-	dialog.ShowCustomConfirm("设置", "保存", "取消", form, func(ok bool) {
-		if !ok {
-			return
-		}
-		next := Settings{
-			Rates:   splitList(rates.Text),
-			Steps:   splitList(steps.Text),
-			History: hist.Checked,
-		}
-		if len(next.Rates) == 0 {
-			next.Rates = defaultSettings.Rates
-		}
-		if len(next.Steps) == 0 {
-			next.Steps = defaultSettings.Steps
-		}
-		a.settings = next
-		_ = a.settings.Save(a.settingsPath)
-		for _, p := range a.panes {
-			p.SetRateChoices(next.rateChoices())
-			p.SetStepChoices(next.stepChoices())
-		}
-	}, a.win)
-}
+func (a *App) showSettings() { a.panel.showSettings() }
 
 func splitList(s string) []string {
 	fields := strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '，' || r == ' ' })
@@ -494,42 +464,12 @@ func splitList(s string) []string {
 	return out
 }
 
-func (a *App) showHistory() {
-	if len(a.hist.Entries) == 0 {
-		dialog.ShowInformation("历史", "还没有播放记录。", a.win)
-		return
-	}
-	entries := make([]history.Entry, 0, len(a.hist.Entries))
-	for _, e := range a.hist.Entries {
-		entries = append(entries, e)
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].UpdatedAt > entries[j].UpdatedAt })
-	list := widget.NewList(
-		func() int { return len(entries) },
-		func() fyne.CanvasObject { return widget.NewLabel("") },
-		func(i widget.ListItemID, o fyne.CanvasObject) {
-			if i < len(entries) {
-				o.(*widget.Label).SetText(fmt.Sprintf("%s　%s", shortName(entries[i].Path), clock(entries[i].PositionMs)))
-			}
-		},
-	)
-	var dlg *dialog.CustomDialog
-	list.OnSelected = func(i widget.ListItemID) {
-		list.UnselectAll()
-		if i >= 0 && i < len(entries) {
-			a.AddFile(entries[i].Path)
-			if dlg != nil {
-				dlg.Hide()
-			}
-		}
-	}
-	dlg = dialog.NewCustom("历史播放", "关闭", list, a.win)
-	dlg.Resize(fyne.NewSize(640, 420))
-	dlg.Show()
-}
+func (a *App) showHistory() { a.panel.showHistory() }
 
 func (a *App) onKey(ev *fyne.KeyEvent) {
 	switch ev.Name {
+	case fyne.KeyEscape:
+		a.panel.hide()
 	case fyne.KeySpace:
 		a.toggleAll()
 	case fyne.KeyLeft:
@@ -564,12 +504,32 @@ func (a *App) refreshStatus() {
 	if a.ctrl.Paused() && n > 0 {
 		state = "已暂停"
 	}
-	bases, effs := a.rateLists()
-	extra := ""
-	if bases != "" {
-		extra = fmt.Sprintf(" · 基线 %s · 叠加后 %s", bases, effs)
+	text := fmt.Sprintf("%d 路%s", n, state)
+	if extra := a.rateLine(); extra != "" {
+		text += " · " + extra
 	}
-	a.statusLbl.SetText(fmt.Sprintf("%d 路 · %s%s", n, state, extra))
+	a.statusLbl.SetText(text)
+}
+
+// applySettings stores and applies the settings sheet's values: persisted to
+// disk and pushed into every pane's dropdowns.
+func (a *App) applySettings(next Settings) {
+	if len(next.Rates) == 0 {
+		next.Rates = defaultSettings.Rates
+	}
+	if len(next.Steps) == 0 {
+		next.Steps = defaultSettings.Steps
+	}
+	a.mu.Lock()
+	a.settings = next
+	a.mu.Unlock()
+	_ = next.Save(a.settingsPath)
+	for _, p := range a.panes {
+		p.SetRateChoices(next.rateChoices())
+		p.SetStepChoices(next.stepChoices())
+		p.SetBaseRateDisplay(p.baseRate)
+	}
+	a.refreshStatus()
 }
 
 func (a *App) Stop() {
@@ -578,76 +538,6 @@ func (a *App) Stop() {
 
 // SetFactory replaces the player constructor (tests inject fake renderers).
 func (a *App) SetFactory(f func() (player.Player, error)) { a.factory = f }
-
-func (a *App) renderLoop() {
-	t := time.NewTicker(33 * time.Millisecond)
-	defer t.Stop()
-	for {
-		select {
-		case <-a.stop:
-			return
-		case <-t.C:
-		}
-		for _, p := range a.panes {
-			if p.Path == "" || p.pl == nil {
-				continue
-			}
-			vr, ok := p.pl.(player.VideoRenderer)
-			if !ok {
-				continue
-			}
-			sz := p.Root.Size()
-			scale := float32(1)
-			if c := fyne.CurrentApp().Driver().CanvasForObject(p.Root); c != nil {
-				scale = c.Scale()
-			}
-			w, h := int(sz.Width*scale), int(sz.Height*scale)
-			if w < 32 || h < 32 {
-				continue
-			}
-			if w > 1920 {
-				w = 1920
-			}
-			if h > 1080 {
-				h = 1080
-			}
-			if img, ok := vr.RenderFrame(w, h); ok && img != nil {
-				pane := p
-				fyne.Do(func() { pane.SetFrame(img) })
-			}
-		}
-	}
-}
-
-func (a *App) tick() {
-	t := time.NewTicker(200 * time.Millisecond)
-	defer t.Stop()
-	for {
-		select {
-		case <-a.stop:
-			return
-		case <-t.C:
-			a.stepOnce()
-		}
-	}
-}
-
-// stepOnce is the 5 Hz HUD/status pass; separated so tests can drive it.
-func (a *App) stepOnce() {
-	a.refreshStatus()
-	for _, p := range a.panes {
-		if p.Path == "" || p.pl == nil {
-			continue
-		}
-		pl := p.pl
-		if p.pendingSeek > 0 && pl.Duration() > 0 {
-			_ = pl.SeekTo(p.pendingSeek)
-			p.pendingSeek = 0
-		}
-		p.SetProgress(pl.Position(), pl.Duration())
-		p.SetPlaying(!pl.Paused())
-	}
-}
 
 type stat struct {
 	size  int64
@@ -661,4 +551,3 @@ func fileStat(path string) (stat, error) {
 	}
 	return stat{size: fi.Size(), mtime: fi.ModTime().Unix()}, nil
 }
-

@@ -14,12 +14,13 @@ import (
 type chipButton struct {
 	widget.BaseWidget
 
-	text    string
-	active  bool
-	primary bool
-	enabled bool
-	hover   bool
-	onTap   func()
+	text       string
+	active     bool
+	primary    bool
+	accentFill bool
+	enabled    bool
+	hover      bool
+	onTap      func()
 
 	bg     *canvas.Rectangle
 	border *canvas.Rectangle
@@ -43,6 +44,9 @@ func newChip(text string, onTap func()) *chipButton {
 
 // SetPrimary draws the accent outline (used by the open button).
 func (c *chipButton) SetPrimary(on bool) { c.primary = on; c.Refresh() }
+
+// SetAccentFill draws the accent-filled value chip (the current overlay rate).
+func (c *chipButton) SetAccentFill(on bool) { c.accentFill = on; c.Refresh() }
 
 // SetActive marks the current layout.
 func (c *chipButton) SetActive(on bool) { c.active = on; c.Refresh() }
@@ -102,6 +106,10 @@ func (r *chipRenderer) Refresh() {
 	case c.primary:
 		c.label.Color = ColorAccent
 		c.border.StrokeColor = ColorAccent
+		c.bg.FillColor = ColorAccentWeak
+	case c.accentFill:
+		c.label.Color = ColorAccent
+		c.border.StrokeColor = color.Transparent
 		c.bg.FillColor = ColorAccentWeak
 	case c.active:
 		c.label.Color = ColorText

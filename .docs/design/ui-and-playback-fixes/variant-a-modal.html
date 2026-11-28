@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>mvPlayer 内页样张 · 变体 A · 居中浮层</title>
+<style>
+  :root{
+    --bg:#17181A; --chrome:#1A1C1F; --pane:#1E2023; --line:#2A2D31;
+    --text:#D7D9DD; --muted:#8A8F98; --accent:#5B8CFF; --accent-weak:rgba(91,140,255,.16);
+    --row:#23262A;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:#0d0e10;color:var(--text);
+    font-family:system-ui,"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .switcher{display:flex;gap:10px;align-items:center;padding:14px 18px;font-size:12px;color:#9aa0a8}
+  .switcher b{font-weight:500;color:#c9ced6;margin-right:6px}
+  .switcher button{background:#1c1f23;border:1px solid #2f343a;color:#c9ced6;border-radius:4px;
+    padding:5px 12px;font:inherit;cursor:pointer}
+  .switcher button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-weak)}
+  .frame{position:relative;width:1440px;height:900px;margin:0 auto 40px;background:var(--bg);overflow:hidden;
+    outline:1px solid #26292d}
+
+  /* ---------- 工具栏（49px，贴顶，底部 1px 线） ---------- */
+  .bar{height:49px;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--chrome);
+    border-bottom:1px solid var(--line);font-size:12px;position:relative;z-index:3}
+  .chip{display:inline-flex;align-items:center;justify-content:center;height:26px;padding:0 9px;border-radius:3px;
+    border:1px solid var(--line);color:var(--text);white-space:nowrap}
+  .chip.primary{border-color:var(--accent);color:var(--accent);background:var(--accent-weak)}
+  .chip .n{color:var(--accent);margin-left:5px}
+  .chip .n.muted{color:var(--muted)}
+  .sep{width:1px;height:22px;background:var(--line);margin:0 2px}
+  .spacer{flex:1}
+  .lbl{color:var(--muted);font-size:12px;padding:0 2px}
+  .sel{display:inline-flex;align-items:center;justify-content:space-between;height:26px;border:1px solid var(--line);
+    border-radius:3px;padding:0 6px;background:var(--pane);color:var(--text);font-size:12px}
+  .sel .caret{width:0;height:0;border-left:3px solid transparent;border-right:3px solid transparent;
+    border-top:4px solid var(--muted);margin-left:7px}
+  .val{display:inline-flex;align-items:center;height:26px;padding:0 8px;border-radius:3px;font-size:12px;
+    color:var(--accent);background:var(--accent-weak);border:1px solid transparent}
+  .iconbtn{width:30px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:3px}
+  .iconbtn.on{border-color:var(--accent);background:var(--accent-weak)}
+  .ico{position:relative;display:block;width:14px;height:10px}
+  .ico i{position:absolute;display:block;background:var(--muted);border-radius:.5px}
+  .iconbtn.on .ico i{background:var(--accent)}
+
+  /* ---------- 舞台与画格（背景示意） ---------- */
+  .stage{position:absolute;left:0;right:0;top:49px;bottom:30px;background:var(--bg);
+    display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:5px}
+  .pane{position:relative;background:var(--pane);overflow:hidden}
+  .pane .name{position:absolute;left:8px;top:8px;font-size:12px;padding:3px 6px;border-radius:3px;
+    background:rgba(10,11,13,.55);color:var(--text)}
+  .pane .badge{position:absolute;right:8px;top:8px;font-size:11px;padding:3px 6px;border-radius:3px;
+    background:var(--accent-weak);color:var(--accent)}
+  .pane .hud{position:absolute;left:0;right:0;bottom:0;height:38px;display:flex;align-items:center;gap:8px;
+    padding:0 8px;background:rgba(10,11,13,.62);font-size:12px}
+  .pane .hud .t{color:var(--text);white-space:nowrap}
+  .pane .hud .track{flex:1;height:3px;background:var(--line);position:relative}
+  .pane .hud .track i{position:absolute;left:0;top:0;bottom:0;width:37%;background:var(--accent)}
+  .pane .hud .mini{height:22px;padding:0 6px;display:inline-flex;align-items:center;border:1px solid var(--line);
+    border-radius:3px;background:var(--pane);color:var(--text);font-size:12px}
+  .statusbar{position:absolute;left:0;right:0;bottom:0;height:30px;display:flex;align-items:center;gap:8px;
+    padding:0 12px;background:var(--chrome);border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+  .statusbar .hint{margin-left:auto}
+
+  /* ---------- 遮罩（只盖舞台） ---------- */
+  .scrim{position:absolute;left:0;right:0;top:49px;bottom:30px;background:rgba(10,11,13,.60);z-index:4;display:none}
+  .frame[data-state="files"] .scrim,
+  .frame[data-state="history"] .scrim,
+  .frame[data-state="settings"] .scrim{display:block}
+
+  /* ---------- 面板（居中浮层） ---------- */
+  .panel{position:absolute;z-index:5;left:50%;top:calc(49px + (100% - 79px)/2);transform:translate(-50%,-50%);
+    background:var(--pane);border:1px solid var(--line);border-radius:4px;display:none;flex-direction:column}
+  .frame[data-state="files"] .panel.files,
+  .frame[data-state="history"] .panel.history,
+  .frame[data-state="settings"] .panel.settings{display:flex}
+  .panel.files{width:760px;height:480px}
+  .panel.history{width:620px;height:420px}
+  .panel.settings{width:560px;height:380px}
+
+  .ph{height:44px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
+  .ph .title{font-size:13px;color:var(--text)}
+  .ph .sub{font-size:11px;color:var(--muted)}
+  .ph .x{margin-left:auto;width:24px;height:24px;display:flex;align-items:center;justify-content:center;
+    border:1px solid var(--line);border-radius:3px;color:var(--muted);font-size:12px}
+  .pb{flex:1;min-height:0;display:flex;flex-direction:column}
+  .pf{height:44px;display:flex;align-items:center;gap:8px;padding:0 14px;border-top:1px solid var(--line);flex:0 0 auto}
+  .pf .grow{flex:1}
+  .btn{height:26px;padding:0 12px;display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:3px;
+    color:var(--text);font-size:12px;background:transparent}
+  .btn.primary{border-color:var(--accent);color:var(--accent);background:var(--accent-weak)}
+  .btn.ghost{border-color:transparent;color:var(--muted)}
+
+  /* 打开视频 */
+  .pathrow{height:34px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line);
+    font-size:12px;color:var(--muted)}
+  .pathrow b{color:var(--text);font-weight:400}
+  .pathrow .up{margin-left:auto;height:22px;padding:0 8px;border:1px solid var(--line);border-radius:3px;
+    color:var(--text);font-size:11px;display:flex;align-items:center}
+  .filelist{flex:1;overflow:hidden}
+  .frow{height:32px;display:flex;align-items:center;gap:10px;padding:0 14px;font-size:12px;color:var(--text)}
+  .frow .box{width:13px;height:13px;border:1px solid #3a3f45;border-radius:2px;flex:0 0 auto}
+  .frow.sel{background:var(--accent-weak);box-shadow:inset 2px 0 0 var(--accent)}
+  .frow.sel .box{border-color:var(--accent);background:var(--accent);position:relative}
+  .frow.sel .box::after{content:"";position:absolute;left:3px;top:0px;width:4px;height:7px;
+    border-right:1.5px solid #0f1012;border-bottom:1.5px solid #0f1012;transform:rotate(40deg)}
+  .frow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .frow .meta{color:var(--muted);font-size:11px;width:78px;text-align:right}
+  .frow .meta.w{width:96px}
+  .frow.dir{color:var(--muted)}
+  .frow.dir .box{visibility:visible;border:0;background:transparent;position:relative}
+  .frow.dir .box::before{content:"";position:absolute;left:3px;top:2px;width:0;height:0;
+    border-left:4px solid var(--muted);border-top:3px solid transparent;border-bottom:3px solid transparent}
+  .fhint{height:26px;display:flex;align-items:center;padding:0 14px;font-size:11px;color:var(--muted);
+    border-top:1px solid var(--line)}
+  .fhead{height:26px;display:flex;align-items:center;gap:10px;padding:0 14px;font-size:11px;color:var(--muted);
+    border-bottom:1px solid var(--line)}
+  .fhead .nm{flex:1}
+
+  /* 历史 */
+  .hlist{flex:1;overflow:hidden}
+  .hrow{height:56px;display:flex;align-items:center;gap:10px;padding:0 14px}
+  .hrow .col{flex:1;min-width:0}
+  .hrow .fn{font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hrow .sub{font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hrow .go{height:22px;padding:0 9px;display:flex;align-items:center;border:1px solid var(--line);border-radius:3px;
+    color:var(--muted);font-size:11px}
+  .hrow:hover{background:var(--row)}
+  .hrow.on{background:var(--accent-weak);box-shadow:inset 2px 0 0 var(--accent)}
+  .hrow.on .go{border-color:var(--accent);color:var(--accent)}
+  .hrow + .hrow{border-top:1px solid var(--line)}
+  .empty{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+
+  /* 设置 */
+  .form{padding:6px 14px 0;flex:1}
+  .fitem{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .fitem .k{width:84px;font-size:12px;color:var(--muted);padding-top:6px;flex:0 0 auto}
+  .fitem .v{flex:1}
+  .input{height:28px;border:1px solid var(--line);border-radius:3px;background:var(--bg);color:var(--text);
+    display:flex;align-items:center;padding:0 8px;font-size:12px}
+  .hint{font-size:11px;color:var(--muted);margin-top:5px}
+  .switch{width:36px;height:20px;border-radius:10px;background:var(--accent);position:relative;margin-top:4px}
+  .switch::after{content:"";position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:8px;background:#0f1012}
+  body.shot .switcher{display:none}
+  body.shot .frame{margin:0}
+  body.shot{overflow:hidden}
+</style>
+</head>
+<body>
+  <div class="switcher">
+    <b>样张 · 变体 A（居中浮层）</b>
+    <button data-go="files" aria-pressed="true">打开视频</button>
+    <button data-go="history" aria-pressed="false">历史（有记录）</button>
+    <button data-go="settings" aria-pressed="false">设置</button>
+    <span>· 另见 <code>variant-b-drawer.html</code>（右侧抽屉）· 视口 1440×900 @1x</span>
+  </div>
+
+  <div class="frame" id="frame" data-state="files">
+    <!-- 工具栏：只画到「叠加」组，右端 ⚙ 保留 -->
+    <div class="bar">
+      <span class="chip primary">＋ 打开视频</span>
+      <span class="chip">≡ 历史<span class="n">3</span></span>
+      <span class="sep"></span>
+      <span class="iconbtn"><span class="ico"><i style="left:0;top:0;width:14px;height:10px"></i></span></span>
+      <span class="iconbtn"><span class="ico"><i style="left:0;top:0;width:6.5px;height:10px"></i><i style="left:7.5px;top:0;width:6.5px;height:10px"></i></span></span>
+      <span class="iconbtn"><span class="ico"><i style="left:0;top:0;width:14px;height:4.5px"></i><i style="left:0;top:5.5px;width:14px;height:4.5px"></i></span></span>
+      <span class="iconbtn"><span class="ico"><i style="left:0;top:0;width:6.5px;height:10px"></i><i style="left:7.5px;top:0;width:6.5px;height:4.5px"></i><i style="left:7.5px;top:5.5px;width:6.5px;height:4.5px"></i></span></span>
+      <span class="iconbtn"><span class="ico"><i style="left:0;top:0;width:6.5px;height:4.5px"></i><i style="left:0;top:5.5px;width:6.5px;height:4.5px"></i><i style="left:7.5px;top:0;width:6.5px;height:10px"></i></span></span>
+      <span class="iconbtn"><span class="ico"><i style="left:0;top:0;width:6.5px;height:4.5px"></i><i style="left:7.5px;top:0;width:6.5px;height:4.5px"></i><i style="left:0;top:5.5px;width:6.5px;height:4.5px"></i></span></span>
+      <span class="iconbtn on"><span class="ico"><i style="left:0;top:0;width:6.5px;height:4.5px"></i><i style="left:7.5px;top:0;width:6.5px;height:4.5px"></i><i style="left:0;top:5.5px;width:6.5px;height:4.5px"></i><i style="left:7.5px;top:5.5px;width:6.5px;height:4.5px"></i></span></span>
+      <span class="spacer"></span>
+      <span class="lbl">全局</span>
+      <span class="chip">«</span>
+      <span class="sel" style="width:58px">10s<span class="caret"></span></span>
+      <span class="chip">»</span>
+      <span class="chip">Ⅱ 全部暂停</span>
+      <span class="spacer"></span>
+      <span class="lbl">全局倍速</span>
+      <span class="sel" style="width:66px">1.0×<span class="caret"></span></span>
+      <span class="lbl">叠加</span>
+      <span class="chip">−</span>
+      <span class="sel" style="width:58px">0.25<span class="caret"></span></span>
+      <span class="chip">＋</span>
+      <span class="val">＋0.00×</span>
+      <span class="chip" style="margin-left:4px">⚙</span>
+    </div>
+
+    <!-- 舞台（背景示意，被遮罩压暗） -->
+    <div class="stage">
+      <div class="pane"><span class="name">S01E01.mkv</span><span class="badge">1.0×</span>
+        <div class="hud"><span class="t">00:12:34 / 01:40:12</span><span class="track"><i></i></span>
+          <span class="mini">10s</span><span class="mini">−</span><span class="mini">Ⅱ</span><span class="mini">＋</span>
+          <span class="mini">1.0×</span><span class="mini">✕</span></div></div>
+      <div class="pane"><span class="name">S01E01.cam.mkv</span><span class="badge">2.0×</span>
+        <div class="hud"><span class="t">00:25:08 / 01:40:12</span><span class="track"><i style="width:31%"></i></span>
+          <span class="mini">30s</span><span class="mini">−</span><span class="mini">Ⅱ</span><span class="mini">＋</span>
+          <span class="mini">2.0×</span><span class="mini">✕</span></div></div>
+      <div class="pane"><span class="name">S01E02.mkv</span><span class="badge">1.5×</span>
+        <div class="hud"><span class="t">01:02:11 / 01:40:12</span><span class="track"><i style="width:62%"></i></span>
+          <span class="mini">60s</span><span class="mini">−</span><span class="mini">Ⅱ</span><span class="mini">＋</span>
+          <span class="mini">1.5×</span><span class="mini">✕</span></div></div>
+      <div class="pane"><span class="name">S01E03.mkv</span><span class="badge">0.5×</span>
+        <div class="hud"><span class="t">00:04:52 / 01:40:12</span><span class="track"><i style="width:5%"></i></span>
+          <span class="mini">120s</span><span class="mini">−</span><span class="mini">Ⅱ</span><span class="mini">＋</span>
+          <span class="mini">0.5×</span><span class="mini">✕</span></div></div>
+    </div>
+
+    <div class="scrim"></div>
+
+    <!-- 打开视频 -->
+    <section class="panel files">
+      <div class="ph"><span class="title">打开视频</span><span class="sub">已选 2 个 · 还能放 2 路</span><span class="x">✕</span></div>
+      <div class="pb">
+        <div class="pathrow"><span>此电脑 › <b>视频</b> › <b>Movies</b></span><span class="up">↑ 上一级</span></div>
+        <div class="fhead"><span class="box" style="visibility:hidden"></span><span class="nm">名称</span><span class="meta">大小</span><span class="meta w">修改时间</span></div>
+        <div class="filelist">
+          <div class="frow dir"><span class="box"></span><span class="nm">2025-11 美剧</span><span class="meta">—</span><span class="meta w">11-02 09:41</span></div>
+          <div class="frow dir"><span class="box"></span><span class="nm">纪录片</span><span class="meta">—</span><span class="meta w">11-21 20:15</span></div>
+          <div class="frow sel"><span class="box"></span><span class="nm">S01E01.mkv</span><span class="meta">2.1 GB</span><span class="meta w">11-28 14:20</span></div>
+          <div class="frow sel"><span class="box"></span><span class="nm">S01E01.cam.mkv</span><span class="meta">1.8 GB</span><span class="meta w">11-28 14:21</span></div>
+          <div class="frow"><span class="box"></span><span class="nm">S01E02.mkv</span><span class="meta">2.3 GB</span><span class="meta w">11-28 14:22</span></div>
+          <div class="frow"><span class="box"></span><span class="nm">S01E03.mkv</span><span class="meta">1.9 GB</span><span class="meta w">11-28 14:23</span></div>
+          <div class="frow"><span class="box"></span><span class="nm">S01E04.2160p.HDR.mkv</span><span class="meta">6.4 GB</span><span class="meta w">11-28 15:02</span></div>
+          <div class="frow"><span class="box"></span><span class="nm">S01E05.导演剪辑版.mkv</span><span class="meta">3.2 GB</span><span class="meta w">11-28 15:04</span></div>
+        </div>
+        <div class="fhint">只显示视频文件（.mkv .mp4 .webm .mov .avi）· 点名称勾选，点文件夹进入</div>
+      </div>
+      <div class="pf"><span class="sub">已选 2 个 · 合计 03:12:44</span><span class="grow"></span>
+        <span class="btn ghost">取消</span><span class="btn primary">打开选中 (2)</span></div>
+    </section>
+
+    <!-- 历史 -->
+    <section class="panel history">
+      <div class="ph"><span class="title">播放历史</span><span class="sub">共 3 条</span><span class="x">✕</span></div>
+      <div class="pb">
+        <div class="hlist">
+          <div class="hrow on"><span class="col"><div class="fn">S01E01.mkv</div>
+            <div class="sub">上次看到 00:12:34 / 01:40:12 · 今天 15:02</div></span><span class="go">继续</span></div>
+          <div class="hrow"><span class="col"><div class="fn">S01E01.cam.mkv</div>
+            <div class="sub">上次看到 00:25:08 / 01:40:12 · 今天 14:57</div></span><span class="go">继续</span></div>
+          <div class="hrow"><span class="col"><div class="fn">S01E02.mkv</div>
+            <div class="sub">上次看到 01:02:11 / 01:40:12 · 昨天 23:40</div></span><span class="go">继续</span></div>
+          <div class="hrow"><span class="col"><div class="fn">S01E03.mkv</div>
+            <div class="sub">上次看到 00:04:52 / 01:40:12 · 11-27 22:18</div></span><span class="go">继续</span></div>
+          <div class="hrow"><span class="col"><div class="fn">S01E04.2160p.HDR.mkv</div>
+            <div class="sub">看完了 / 01:38:20 · 11-26 21:05</div></span><span class="go">继续</span></div>
+        </div>
+      </div>
+      <div class="pf"><span class="btn ghost">清除历史</span><span class="grow"></span><span class="btn">关闭</span></div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="panel settings">
+      <div class="ph"><span class="title">设置</span><span class="sub">改动立即生效</span><span class="x">✕</span></div>
+      <div class="pb">
+        <div class="form">
+          <div class="fitem"><div class="k">倍速列表</div><div class="v">
+            <div class="input">0.5×, 0.75×, 1.0×, 1.25×, 1.5×, 2.0×, 3.0×, 4.0×, 6.0×, 8.0×</div>
+            <div class="hint">逗号分隔；每一项会出现在全局倍速与每路倍速下拉里</div></div></div>
+          <div class="fitem"><div class="k">跳转档位</div><div class="v">
+            <div class="input">10s, 30s, 60s, 120s</div>
+            <div class="hint">逗号分隔；每路 HUD 的档位下拉与 ± 按钮用它</div></div></div>
+          <div class="fitem" style="border-bottom:none"><div class="k">播放历史</div><div class="v">
+            <div class="switch"></div>
+            <div class="hint">记录每个文件的播放位置，重开时从上次位置继续</div></div></div>
+        </div>
+      </div>
+      <div class="pf"><span class="btn ghost">恢复默认</span><span class="grow"></span>
+        <span class="btn ghost">取消</span><span class="btn primary">保存</span></div>
+    </section>
+
+    <div class="statusbar"><span>4 路播放中 · 基线 1.0× / 2.0× / 1.5× / 0.5× · 叠加后 1.0× / 2.0× / 1.5× / 0.5×</span>
+      <span class="hint">空格 全局暂停　←/→ 全局 ±10s　拖动中缝调整布局　双击中缝恢复均分</span></div>
+  </div>
+
+<script>
+  const frame = document.getElementById('frame');
+  const buttons = [...document.querySelectorAll('.switcher button')];
+  function setState(s){
+    frame.dataset.state = s;
+    buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.go === s)));
+    history.replaceState(null, '', '?panel=' + s);
+  }
+  buttons.forEach(b => b.addEventListener('click', () => setState(b.dataset.go)));
+  const initial = location.hash.replace('#', '').split(':');
+  if (['files','history','settings'].includes(initial[0])) setState(initial[0]);
+  // 截图模式（#state:shot）：隐藏页顶的状态切换器，让 1440×900 的样张画框从 (0,0) 开始
+  if (initial[1] === 'shot') document.body.classList.add('shot');
+</script>
+</body>
+</html>

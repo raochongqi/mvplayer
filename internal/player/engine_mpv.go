@@ -99,11 +99,14 @@ func NewEngine() (*Engine, error) {
 		return nil, errors.New("player: mpv_create failed")
 	}
 	// The render API needs the libmpv video output; keep audio pitch stable at
-	// any speed (requirement: 0.5x–8x per pane).
+	// any speed (requirement: 0.5x–8x per pane). keep-open=yes is what makes a
+	// finished file stay loaded: without it mpv unloads the file at EOF and every
+	// later seek/play lands on an empty playlist (the "must reopen to replay" bug).
 	opts := [][2]string{
 		{"vo", "libmpv"},
 		{"audio-pitch-correction", "yes"},
 		{"hwdec", "auto-safe"},
+		{"keep-open", "yes"},
 	}
 	if v := os.Getenv("MVPLAYER_AO"); v != "" {
 		opts = append(opts, [2]string{"ao", v})
@@ -169,11 +172,39 @@ func (e *Engine) Close() error {
 	return nil
 }
 
-// Play starts playback.
-func (e *Engine) Play() error { return e.setFlag("pause", false) }
+// Play starts playback. When the file already reached its end (keep-open holds
+// the last frame) a plain unpause does nothing, so rewind to 0 first: pressing
+// play at the end means "replay".
+func (e *Engine) Play() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.endedLocked() {
+		if err := e.seekLocked(0); err != nil {
+			return err
+		}
+	}
+	return e.setFlagLocked("pause", false)
+}
 
 // Pause pauses playback.
 func (e *Engine) Pause() error { return e.setFlag("pause", true) }
+
+// Ended reports mpv's eof-reached flag (the file is kept open by keep-open).
+func (e *Engine) Ended() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.endedLocked()
+}
+
+func (e *Engine) endedLocked() bool {
+	var v C.int
+	name := C.CString("eof-reached")
+	defer C.free(unsafe.Pointer(name))
+	if rc := C.mpv_get_property(e.handle, name, C.MPV_FORMAT_FLAG, unsafe.Pointer(&v)); rc < 0 {
+		return false
+	}
+	return v != 0
+}
 
 // Paused reports the pause property.
 func (e *Engine) Paused() bool {
@@ -192,6 +223,10 @@ func (e *Engine) Paused() bool {
 func (e *Engine) SeekTo(ms int64) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.seekLocked(ms)
+}
+
+func (e *Engine) seekLocked(ms int64) error {
 	secs := float64(ms) / 1000.0
 	args := []string{"seek", fmt.Sprintf("%.3f", secs), "absolute+exact"}
 	cargs := make([]*C.char, len(args)+1)
@@ -279,6 +314,10 @@ func (e *Engine) getDouble(name string) float64 {
 func (e *Engine) setFlag(name string, on bool) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.setFlagLocked(name, on)
+}
+
+func (e *Engine) setFlagLocked(name string, on bool) error {
 	v := 0
 	if on {
 		v = 1

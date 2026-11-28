@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"math"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/widget"
@@ -155,12 +157,18 @@ func (r *stageRenderer) Layout(size fyne.Size) {
 	if len(r.objects) != 1+len(r.stage.panes)+3 {
 		r.rebuild()
 	}
+	scale := float32(1)
+	if c := fyne.CurrentApp().Driver().CanvasForObject(r.stage); c != nil {
+		scale = c.Scale()
+	}
 	rects := layout.Compute(r.stage.lay, size.Width, size.Height, r.stage.ratios, layout.Gap)
 	for i, p := range r.stage.panes {
 		if i < len(rects) {
 			p.Root.Move(fyne.NewPos(rects[i].X, rects[i].Y))
 			p.Root.Resize(fyne.NewSize(rects[i].W, rects[i].H))
 			p.Root.Show()
+			w, h := framePixels(rects[i].W, rects[i].H, scale)
+			p.SetFramePixelSize(w, h)
 		} else {
 			p.Root.Hide()
 		}
@@ -203,6 +211,36 @@ func (r *stageRenderer) Layout(size fyne.Size) {
 
 func (r *stageRenderer) MinSize() fyne.Size { return fyne.NewSize(320, 180) }
 
+// maxFrameW/maxFrameH are the decode budget for one pane: 1080p. Frames are
+// upscaled by the GPU (pane.Image uses canvas.ImageScaleFastest), so decoding at
+// the pane's full pixel size would only cost CPU without adding visible detail.
+const (
+	maxFrameW = 1920
+	maxFrameH = 1080
+)
+
+// framePixels converts a pane rect into the pixel size the renderer should
+// decode at: rect × canvas scale, bounded by the 1080p decode budget. The pane's
+// image uses canvas.ImageScaleFastest, so the canvas hands the texture to the GPU
+// instead of rescaling it on the CPU for every paint — the latter is what made a
+// wide pane (上下 layout) stutter and flicker.
+func framePixels(w, h, scale float32) (int, int) {
+	pw := int(math.Round(float64(w * scale)))
+	ph := int(math.Round(float64(h * scale)))
+	if pw < 32 {
+		pw = 32
+	}
+	if ph < 32 {
+		ph = 32
+	}
+	if pw > maxFrameW {
+		pw = maxFrameW
+	}
+	if ph > maxFrameH {
+		ph = maxFrameH
+	}
+	return pw, ph
+}
 func (r *stageRenderer) Refresh() {
 	r.bg.FillColor = ColorBG
 	r.bg.Refresh()
