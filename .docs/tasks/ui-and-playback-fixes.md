@@ -162,6 +162,9 @@ approved_quote: 「1使用A吧」
 原文依据是 UI-SPEC.md §5「打开文件命中则 seek 到记录位置」；实现里这是真机会撞到的问题——播完的记录会让用户一打开就停在最后一帧（真机验证时命中过）。
 代价：极少数「只差几秒看完」的续播会从 0 开始。若用户不接受，改回无条件 seek 即可（一处判断）。
 
+**偏离申报 2（待用户裁定）**：「打开视频」底栏的合计用**文件总大小**（「已选 2 个 · 合计 3.9 GB」），不是样张里的**时长**（「合计 03:12:44」）。
+理由是选片阶段不打开文件、拿不到时长（要先 loadfile 才能取 duration，一次选 4 个就是 4 次解码初始化）。若用户要时长，可改成选中即后台探测。
+
 **建议·待批（不进本次执行范围）**：
 
 - `设置` 面板补「默认布局」与「打开时自动恢复上次进度」两个开关（`UI-SPEC.md` §2.5 有，但本次用户只点名内页外观）[→ 建议·待批]
@@ -288,32 +291,142 @@ $ ls .dsh-tmp/ui-and-playback-fixes                      → media/ captures*/ e
 
 ---
 
-## §3 审查意见
+## §3 审查意见（审核者 4fcba16e-d400-4d6c-b4d1-2350e544a7ce）
 
----
+<!-- 合并提交的 `Review:` 抄这个 uuid（审核者的会话 id），不是审核提交号。
+     审阅区间：760c9ca..901201a（含文档提交 742f547）。设计锁 sha256 已复核 = 1bc5f60b…（一致）。 -->
 
-## §3 审查意见
+### 3.1 第 1 轮（2026-11-28，首轮）
 
-<!-- owner 写标题：`## §3 审查意见（审核者 <uuid>）`（T1 写 `## 审查（审核者 <uuid>）`）——
-     合并提交的 `Review:` 从这里抄，是审核者的会话 id，不是审核提交号。
-     审核者写下面各轮，逐条编号，四要素：位置 / repro / 期望 / 实际（+影响）。 -->
+F1(P0) internal/ui/panel.go:675-687（`settingsField`） | repro: 分别打开 `.dsh-tmp/ui-and-playback-fixes/evidence/design-settings.png` 与 `after-settings.png`（同为 1440×900） | 期望: 设置每行是「左 84px 标签列 + 右输入框（设计件 x≈555–979）+ 说明文字在输入框下方」的两列结构（variant-a-modal.html:137-139 `.fitem{display:flex}` / `.k{width:84px}`） | 实际: 标签独占一行、输入框通栏（x453–984）、说明整行铺开，三段堆叠 | 影响: 用户批的是两列表单，拿到的是另一种排版——正是用户 #4 要求重做的「设置」内页；§2.4 未申报此差异
 
-### 3.1 第 1 轮
+F2(P0) internal/ui/app.go:497（`recordPane`），由 app.go:769 在 tick 协程里调用 | repro: 见下「F2 复现命令」，`go test -race` 报 `read app.go:497` vs `write pane.go:252`，随后 `panic: nil pointer dereference at app.go:509` | 期望: 写盘/渲染协程读到的 pane 字段（`Path`/`pl`）必须是主线程快照或同一把锁下的副本；`a.hist` 的读写也必须同锁 | 实际: `p.Path`/`p.pl` 无锁跨协程读；主线程 `AddFile`（app.go:261）与 `removePane`（app.go:350 `p.pl = nil`）在写；`a.hist` 也被主线程无锁读写（app.go:265/270/561/596-597），而 tick 协程在锁内写并遍历它 | 影响: 播放中打开或移除一路，恰逢 5 秒落盘就崩（concurrent map iteration/write 或空指针）；改动前历史只在关闭时由主线程写，这是本次新引入的
+
+F3(P1) .docs/tasks/ui-and-playback-fixes.md:146（AC3） | repro: `grep -rn "MainThread\|fyne.Do\|goroutine" internal/ui/*_test.go internal/player/*_test.go` → 0 命中，`TestTickRunsOnMainThread` 不存在 | 期望: 一条能证明「renderLoop/tick 里的控件更新都经 fyne.Do」的测试（§1.7 自己写了「注入探针记录 goroutine」） | 实际: 没有任何测试跑 tick 协程；把 app.go:768 的 `fyne.Do` 去掉也全绿，`-race` 同样不会红 | 影响: #2 闪烁的根因（线程契约）没有回归网，以后谁把 SetText 挪回后台协程不会被发现
+
+F4(P1) internal/ui/app.go（783 行）、internal/ui/panel.go（743 行）；声明见任务文档 §1.3:91 | repro: `wc -l internal/ui/app.go internal/ui/panel.go` → 783 / 743 | 期望: §1.3 写「按 1.4 拆分…不越阈值（600）」，结果应 <600，超了就按 §1.9 申报 | 实际: app.go 从 664 涨到 783，仍同时承担工具栏、历史落盘、设置应用、状态栏、键位、快照/HUD 六类职责；新建的 panel.go 本身 743 行也越阈值 | 影响: 文档与事实相反，modules.md 命中的「超行数阈值 + 多职责」红线并未解除（按 review-verdict 模板「超出阈值未申报 ⇒ P0」；此处记 P1，因为 §2.5 申报了重构本身，只漏了结果行数）
+
+F5(P1) 证据缺口：「打开视频」内页的已选态 | repro: 只有 `evidence/after-files.png`（当前目录全是文件夹、已选 0 个）；没有「勾选 2 个 → 打开选中 (2)」的截图；§2.4 也未申报该态未覆盖 | 期望: 一张已选态截图（设计件 fixture 就是 2 个视频勾选） | 实际: 无；勾选框实现（panel.go:306-321 用 7×7 强调色方块）与样张的 ✓ 勾无法比对 | 影响: 用户抱怨的「打开视频」内页最核心的交互，没有被证明与样张一致
+
+F6(P1) internal/ui/panel.go:371-432（`historyRow`，只有 hover 态） | repro: 对比 `evidence/design-history.png` 与 `after-history.png` 的第一条 | 期望: 当前打开的那条 = accent-weak 底 + 左侧 2px 强调条 + 「继续」按钮强调色（variant-a-modal.html:130-131 `.hrow.on`） | 实际: 所有行同一底色，「继续」一律 muted，代码里没有 current/on 状态 | 影响: 用户在历史里看不出哪条正在播；与样张一侧明显不同，且未申报
+
+F7(P2) internal/ui/rates.go:10-12（`overlayLabel`） | repro: 工具栏点一次「−」（overlay 0 → −0.25；clampOverlay 允许到 −0.5，app.go:460-468） | 期望: 值胶囊显示 `−0.25×` | 实际: `fmt.Sprintf("＋%.2f×", …)` 固定前缀 → `＋-0.25×` | 影响: 用户看到「＋-0.25×」这种怪字符串
+
+F8(P2) internal/ui/app.go:264-276（`AddFile` 无条件 `hist.Put`）、app.go:496（`recordPane` 不看 `historyEnabled`） | repro: 设置里关掉「播放历史」→ 打开文件 → 工具栏「≡ 历史 1」且历史内页出现条目 | 期望: 关闭历史后不记录（UI-SPEC §2.5 该开关语义） | 实际: 内存照记、条目照列，只是不落盘 | 影响: 关掉历史后重启前仍能看到条目，与开关语义相反
+
+F9(P2) internal/ui/panel.go:589-591（footer 只写 selTxt「已选 N 个」） | repro: 打开「打开视频」内页看底栏 | 期望: 「已选 N 个 · 合计 hh:mm:ss」（variant-a-modal.html:229） | 实际: 只有「已选 N 个」 | 影响: 与样张不符且未申报（应进 §1.9 偏离申报）
+
+F10(P2) internal/ui/stage.go:214 注释、internal/ui/app.go:268-269 注释、任务文档 §2.5:266 | repro: `grep -rn "maxFrameEdge" internal/` → stage.go:214 命中（§2.5 称「为 0」）；`AddFile` 注释称「an existing remembered position is never overwritten with 0 here」，而近结尾条目恰恰被写成 `PositionMs` 0 | 期望: 注释与实现一致，§2.5 的核对结论可复现 | 实际: 注释引用不存在的常量名（实际是 `maxFrameW/maxFrameH`）；grep 结论不成立 | 影响: 后续维护者被误导，§2.5 的核对结论不可信
+
+P3（不打回，记录在案）：
+- 历史时间用绝对日期「11-28 19:55」，样张用相对时间「今天 15:02」。
+- §2.4 的「设置 sheet 上边差 19px」实测不成立：设计面板 y270–648、实现 y273–647（差 3px，属 1–4px 级）。
+- §1.4 写三个视图叫 `filesView/historyView/settingsView`，实现是 `panelHost` 上的三个方法（缝在，命名不符）。
+- UI-SPEC §5 的「已从 12:34 继续」3 秒提示仍未实现（范围外旧债，随 #4 一并看是否要补）。
+
+判定：**需修**（P0 2 / P1 4 / P2 4 / P3 4）
+
+已测：
+  C1 验收对账    AC1/AC2/AC4/AC5/AC6/AC7/AC8 均有测试或截图；AC3 无测试 → 不过（F3）
+  C2 变异抽查    3 条全红：centreY 去掉那 1px（TestToolbarCentresEveryItem）、删 `w.SetPadded(false)`（TestShellHasNoPadding）、`resumable` 恒真（TestResumeIgnoresNearEndPositions）；另加 1 条接线变异：删 `AddFile` 里的 `publishPanes()` → TestHistoryRowReopensAtPosition / TestResumeKeepsMiddlePositions 红
+  C3 接线        `publishPanes`（app.go:293）删掉即红（同上），过
+  C4 静默路径    打开/创建/解码失败都有 dialog；`history.Save` 失败仍静默（§2.6 已申报，不重复计）
+  C5 话术核对    §2.5 的 grep 结论不成立（F10）；§1.3「不越阈值」不成立（F4）
+  C6 复跑门禁    go build ./internal/... + go vet ./internal/... + go test ./internal/... + go test -race ./internal/... 四包全绿（容器 mvplayer-dev，挂载 /src；`PATH=/usr/local/go/bin:$PATH`）
+  C7 真机截图    面板三态有截图；「打开视频」已选态无证据（F5）；R4 结尾重放有 `endtest.txt` 实机输出（pos=4967/5000 paused ended=true → 重放 1500 → 回拖 1732）
+  D1 设计一致    分别打开 design-{files,history,settings}.png 与 after-{files,history,settings}.png（另做 3 处放大裁切）；差异 3 条（F1/F6/F9）+ 1 处未覆盖态（F5）+ 2 条 P3；§2.4 漏报 F1/F6/F9
+  C8 模块边界    无新增跨包 reach-in（只经 `player.Player`/`history.Store` 既有接口）；`Ended()` 三实现齐、调用点已更新；`rootLayout` 替换 1 处 `container.NewBorder`；行数阈值未收敛（F4）
+
+最重的一条：tick 协程读 pane 字段与历史 map、主线程无锁并发写 → 播放中打开或移除画格时可能崩溃（F2）。
+
+修完回看：1) F2 的跨协程边界——修完必须有 `-race` 用例钉住，且不能靠「只在 UI 线程调 recordHistory」绕过；2) F1 设置表单改回两列后重拍 `after-settings.png` 对比 design-settings.png。
+
+**F2 复现命令**（本期跑过；探针文件已删，工作区 `git status --porcelain` 为空）：
 
 ```
-F1(P0) <file:line> | repro: <命令/测试> | 期望: <…> | 实际: <…> | 影响: <用户会怎样>
-```
+$ cat > internal/ui/zz_probe_test.go <<'EOF'
+package ui
 
-没有 finding 就写「无」。判定：<可合并 / 需修>（不要预填一个结论；预填的 finding 和结论会被当成真的读）
+import "testing"
+
+func TestProbeHistoryRace(t *testing.T) {
+	app, _ := newTestApp(t)
+	files := testFiles()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 500; i++ {
+			app.recordHistory()
+			app.saveHistory()
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		app.AddFile(files[i%len(files)])
+		app.showHistory()
+		app.panel.hide()
+		app.removePane(app.panes[0])
+	}
+	<-done
+}
+EOF
+$ (容器) go test -race -count=1 -run TestProbeHistoryRace ./internal/ui
+  WARNING: DATA RACE
+    Read at … by goroutine 26:  recordPane()  /src/internal/ui/app.go:497
+    Previous write at … by goroutine 25:  (*Pane).SetFile()  /src/internal/ui/pane.go:252
+  panic: runtime error: invalid memory address or nil pointer dereference
+    recordPane(…)  /src/internal/ui/app.go:509
+```
+（`recordHistory`/`saveHistory` 就是 `stepOnce → saveHistoryIfDue` 在 tick 协程里每 5 秒做的那两件事；探针只是把频率拉高到能稳定命中的程度。）
 
 ---
 
 ## §4 修复记录
 
-<!-- owner 写。对每条 finding 的回应。 -->
+### 4.1 第 1 轮 findings 的处置（2026-11-28）
 
 | F | 改了什么 | 钉住它的测试 | 变异证据 |
 |---|---|---|---|
+| F1(P0) 设置两列 | `panel_views.go:settingsField` 改为「84px 标签列 + 右侧控件 + 说明在控件下方」；`after-settings.png` 重拍 | —（D1 截图） | — |
+| F2(P0) 跨协程崩溃 | `playback.go` 发布 `renderPane{pane,pl,path}` 不可变快照；`history_io.go:recordHistory` 只读快照、锁内写 map；`hist` 的所有访问（`AddFile`/`refreshHistoryChip`/`sortedHistory`/`clearHistory`/`recordPane`）都进 `a.mu` | `TestHistoryWriteIsRaceFreeWhileEditingPanes`（`-race`） | 把 `recordHistory` 改回遍历 `a.panes` 读 `p.Path/p.pl` → 该用例报 4 条 `DATA RACE (recordHistory)`；恢复后全绿 |
+| F3(P1) AC3 无测试 | 新增 `doAsync` 变量（`fyne.Do` 的替身）；`TestTickRoutesWidgetUpdatesThroughDoAsync` 把 `doAsync` 换成只计数并吞掉闭包，断言 HUD 文本不变 | 同左 | 把 `stepOnce` 里的 `doAsync(...)` 改成直接 `applyHUD(...)` → 该用例红（时间标签被改） |
+| F4(P1) 行数超阈值 | `app.go` 拆出 `playback.go`(140) 与 `history_io.go`(152)；`panel.go` 拆成 `panel.go`(208)/`panel_widgets.go`(366)/`panel_views.go`(290) | `wc -l`（见 4.2） | — |
+| F5(P1) 已选态缺证据 | `panelHost.showFilesAt` + `filesPanelState{model,rebuild,openBtn}`；`TestFilesPanelSelectedState` 勾选 2 个文件并落 `after-files-selected.png` | `TestFilesPanelSelectedState` | 不改 `openBtn` 计数文案 → 该用例红 |
+| F6(P1) 历史当前行 | `historyRow.SetCurrent`：正在播的文件行 = accent-weak 底 + 2px 强调条 + 强调色「继续」；`after-history.png` 重拍 | `TestCapturePanels` + D1 | — |
+| F7(P2) 负叠加显示 | `rates.go:overlayLabel` 按符号输出（`−0.25×` / `＋0.25×`） | `TestRateChipTracksOverlayAndSyncsPanes`（新增负值断言） | 改回固定 `＋` 前缀 → 该用例红 |
+| F8(P2) 关历史仍记录 | `AddFile` 只在「未见过 + 开关开」时写新条目；`recordPane` 先查开关 | `TestHistoryDisabledRecordsNothing`（含暂停、移除两条路径） | 去掉 `recordPane` 的开关判断 → 该用例红 |
+| F9(P2) 底栏合计 | 底栏改为「已选 N 个 · 合计 X.X GB」；选片前不打开文件拿不到时长，改用文件总大小 → §1.9 偏离申报（待用户裁定） | `TestFilesPanelSelectedState` | — |
+| F10(P2) 注释与自检 | `stage.go` 注释改为 `maxFrameW/maxFrameH`；`AddFile` 注释与实现一致（已存在条目不再被 0 覆盖）；§2.5 的 grep 结论改为可复现命令（4.2） | `grep -rn "maxFrameEdge" internal/` → 无输出 | — |
+
+### 4.2 复跑门禁（提交前，容器 `mvplayer-dev`）
+
+```
+$ go build ./internal/...            → OK
+$ go vet ./internal/...              → OK
+$ go test ./internal/...             → 四包全绿（含 5 个新用例）
+$ go test -race ./internal/...       → 四包全绿，无 DATA RACE
+$ wc -l internal/ui/{app,playback,history_io,panel,panel_widgets,panel_views}.go
+        553  140  152  208  366  290      （阈值 600）
+$ grep -rn "maxFrameEdge" internal/  → （无输出）
+$ CGO_ENABLED=1 GOOS=windows ... go build -tags mpv ... → OK
+$ (真机) 1700×950 上下布局连续运动素材 → 29.8 更新/秒（首轮同为 29.8，未回退）
+```
+
+### 4.3 P3 与措辞更正
+
+- 历史时间改为「今天 / 昨天 / M-D HH:MM」（`relativeTime`），对齐样张。
+- **更正 §2.4 的「设置 sheet 上边差 19px」**：设计件内区 y274–645、实现 y273–647，**差 ≤3px**。原结论来自一次被工具栏控件污染的全图 bbox，作废。
+- **更正 §1.4 的视图命名**：实现是 `panelHost` 上的 `showFiles/showHistory/showSettings` 三个方法（代码在 `panel_views.go`），不是 `filesView/historyView/settingsView` 三个类型。
+- **更正 §1.7 的 AC3 测试名**：实际是 `TestTickRoutesWidgetUpdatesThroughDoAsync`（不是 `TestTickRunsOnMainThread`）。
+- **更正 §2.5 第 4 条的 grep 结论**：改为可复现的 `grep -rn "maxFrameEdge" internal/`（无输出）。
+- 面板关闭按钮的 `✕` 改成 `×`（U+00D7）：测试驱动字体缺 U+2715，证据图里会渲染成菱形；`×` 各字体都有，12px 下与样张一致。
+- UI-SPEC §5 的「已从 12:34 继续」3 秒提示仍未做（既有旧债，不在本轮 6 条内）→ §5 遗留。
+
+### 4.4 证据（全部在 `.dsh-tmp/ui-and-playback-fixes/evidence/`）
+
+- `design-{files,history,settings}.png`（1440×900，样张渲染）
+- `after-{files,history,settings}.png`（1440×900 @DPR1，测试驱动canvas；与样张同视口，未缩放）
+- `after-files-selected.png`（勾选 2 个的已选态）
+- `endtest.txt`（真机 libmpv 结尾重放输出）
 
 ---
 

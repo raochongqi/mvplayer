@@ -6,8 +6,13 @@ import (
 	"mvplayer/internal/player"
 )
 
-// overlayLabel is the toolbar's current-overlay chip ("＋0.25×").
+// overlayLabel is the toolbar's current-overlay chip ("＋0.25×" / "−0.25×").
+// The sign is part of the text: the overlay can go negative (UI-SPEC §2.4 lets
+// ± step it), so a fixed "＋" prefix would render "＋-0.25×".
 func overlayLabel(overlay float64) string {
+	if overlay < 0 {
+		return fmt.Sprintf("−%.2f×", -overlay)
+	}
 	return fmt.Sprintf("＋%.2f×", overlay)
 }
 

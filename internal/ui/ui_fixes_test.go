@@ -152,6 +152,13 @@ func TestRateChipTracksOverlayAndSyncsPanes(t *testing.T) {
 	if !strings.Contains(app.statusLbl.Text, "叠加后 2.25×") {
 		t.Fatalf("status = %q want 叠加后 2.25×", app.statusLbl.Text)
 	}
+	// Negative overlays keep their sign instead of rendering "＋-0.25×".
+	app.nudgeAllRates(-0.5)
+	if got := app.valueChip.text; got != "−0.25×" {
+		t.Fatalf("negative overlay chip = %q want −0.25×", got)
+	}
+	app.nudgeAllRates(0.5)
+
 	// A different step is honoured on the next nudge.
 	app.overlaySel.SetSelected("0.5")
 	app.nudgeAllRates(app.overlayStep)
@@ -352,5 +359,23 @@ func TestResumeKeepsMiddlePositions(t *testing.T) {
 	app.stepOnce()
 	if got := app.players[0].Position(); got < 299_000 || got > 301_000 {
 		t.Fatalf("resumed at %d, want ~300000", got)
+	}
+}
+
+// F8: with the history switch off, opening a file must not add an entry.
+func TestHistoryDisabledRecordsNothing(t *testing.T) {
+	app, _ := newTestApp(t)
+	app.applySettings(Settings{Rates: defaultSettings.Rates, Steps: defaultSettings.Steps, History: false})
+	app.AddFile(testFiles()[0])
+	app.recordHistory()
+	app.saveHistory()
+	// the pause and remove paths record through recordPane: same switch applies
+	app.toggleAll()
+	app.removePane(app.panes[0])
+	if n := len(app.hist.Entries); n != 0 {
+		t.Fatalf("history off but %d entries recorded", n)
+	}
+	if got := app.histBtn.text; got != "≡ 历史" {
+		t.Fatalf("chip = %q want ≡ 历史", got)
 	}
 }

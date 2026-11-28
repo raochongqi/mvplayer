@@ -211,9 +211,9 @@ func (r *stageRenderer) Layout(size fyne.Size) {
 
 func (r *stageRenderer) MinSize() fyne.Size { return fyne.NewSize(320, 180) }
 
-// maxFrameEdge is the decode budget for one pane: 1080p. Frames are upscaled by
-// the GPU (pane.Image uses canvas.ImageScaleFastest), so decoding at the pane's
-// full pixel size would only cost CPU without adding visible detail.
+// maxFrameW/maxFrameH are the decode budget for one pane: 1080p. Frames are
+// upscaled by the GPU (pane.Image uses canvas.ImageScaleFastest), so decoding at
+// the pane's full pixel size would only cost CPU without adding visible detail.
 const (
 	maxFrameW = 1920
 	maxFrameH = 1080
