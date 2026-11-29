@@ -97,15 +97,15 @@ func (a *App) renderOnce() {
 		if w < 32 || h < 32 {
 			continue
 		}
-		if !rp.pane.beginHandoff() {
+		pane := rp.pane
+		// Sample the generation before the slot is claimed and before decoding:
+		// an unload or a new file that lands anywhere from here until the canvas
+		// side runs must invalidate this frame. Sampling after beginHandoff left
+		// the window between the claim and the load open.
+		epoch := pane.frameEpoch.Load()
+		if !pane.beginHandoff() {
 			continue
 		}
-		pane := rp.pane
-		// Sample the generation before decoding. A pane that is unloaded or given
-		// another file while RenderFrame is running would otherwise queue a frame
-		// under the new generation and pass the check below — the exact window a
-		// click can land in.
-		epoch := pane.frameEpoch.Load()
 		img, ok := vr.RenderFrame(w, h)
 		if !ok || img == nil {
 			pane.endHandoff()

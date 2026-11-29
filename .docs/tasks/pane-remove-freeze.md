@@ -178,9 +178,9 @@ worktree：`F:/programing/mvplayer_wt/pane-remove-freeze`
 | AC | 测试名（外观任务可加截图名） |
 |---|---|
 | AC1 2 路时卸载正在播放的一路，其余画格持续出帧 | `evidence/user-1408-2panes.png`、`user-1411-1pane.png`（用户真机）+ `v2d-remove-right-pre-0.png` → `v2d-after.png` |
-| AC2 4 路同 AC1 | `evidence/four-pre2.png` → `four-after.png` → `four-after4s.png`（Four → ThreeR，状态栏「3 路播放中」，幸存三路 `00:07/00:10` 仍在走）+ `verify4` 汇总：`motion_before=23.47 removal_change=81.79 moving_samples=8` |
-| AC3 卸载后 HUD 与状态栏继续更新（时间推进、路数减一） | AC1/AC2 截图里的 HUD 时间与状态栏路数：`2 路播放中` → `1 路已暂停`（2 路）；`4 路` → `3 路播放中`（4 路） |
-| AC4 卸载后再打开视频能正常播放 | `four-reopen.png` → `four-reopen2.png`（`4 路播放中`，新画格 `00:03/00:10` Ⅱ）+ `verify4` 的 `reopen_change=7.86` |
+| AC2 4 路同 AC1 | `evidence/final-pre2.png` → `final-after.png` → `final-after4s.png`（Four → ThreeR，`00:09/00:10` ▲、`00:09/00:10` Ⅱ、`00:09/00:12` Ⅱ，状态栏「3 路播放中」）+ `verify4` 汇总：`motion_before=23.04 removal_change=76.11 moving_samples=8/8` |
+| AC3 卸载后 HUD 与状态栏继续更新（时间推进、路数减一） | AC1/AC2 截图里的 HUD 时间与状态栏路数：`2 路播放中` → `1 路已暂停`（2 路）；`4 路` → `3 路播放中`，三路 HUD 都在推进（4 路） |
+| AC4 卸载后再打开视频能正常播放 | `final-reopen.png` → `final-reopen2.png`（`4 路播放中`，新画格 `00:03/00:10` Ⅱ）+ `verify4` 的 `reopen_change=16.08` |
 | AC5 `Engine.Close()` 之后所有方法立即返回零值、不碰句柄 | `TestEngineMethodsAfterCloseReturn` |
 | AC6 `removePane` 在销毁引擎之前已把该路移出发布快照 | `TestRemovePaneUnpublishesBeforeClose` |
 | AC7 卸载后 `renderOnce` / `stepOnce` 继续服务剩余画格 | `TestLoopsKeepRunningAfterRemove` |
@@ -255,14 +255,14 @@ exit 0
 
 | 记录 | 内容 |
 |---|---|
-| `four-pre.png` / `four-pre2.png` | 4 路，两次采样差 `23.47`：卸载前确实在播 |
-| `four-after.png` | 点掉右上画格后 150 ms：差 `81.79`，Four → ThreeR，路数 4 → 3 |
-| `four-after4s.png` | 卸载后约 4 s：三路仍是 `00:07/00:10`、`00:07/00:10`、`00:07/00:12`，图标 Ⅱ，状态栏「3 路播放中」 |
-| `four-reopen.png` / `four-reopen2.png` | 空位重新打开一路后：状态栏「4 路播放中」，新画格 `00:03/00:10` 在播，900 ms 差 `7.86` |
+| `final-pre.png` / `final-pre2.png` | 4 路，两次采样差 `23.04`：卸载前确实在播 |
+| `final-after.png` | 点掉右上画格后 150 ms：差 `76.11`，Four → ThreeR，路数 4 → 3 |
+| `final-after4s.png` | 卸载后约 4 s：三路 `00:09/00:10`（▶）、`00:09/00:10`（Ⅱ）、`00:09/00:12`（Ⅱ），状态栏「3 路播放中」 |
+| `final-reopen.png` / `final-reopen2.png` | 空位重新打开一路后：状态栏「4 路播放中」，新画格 `00:03/00:10`（Ⅱ）在播，900 ms 差 `16.08` |
 | `user-1408-2panes.png` / `user-1411-1pane.png` | 用户自己抓的 2 路记录（前文已说明它证明什么） |
 | `v2d-remove-right-pre-0.png` → `v2d-after.png` | 2 路卸载：`2 路播放中` → `1 路`，幸存画格从 `00:03` 推进到 `00:09` |
 
-采样汇总（`verify4.ps1` 输出）：`motion_before=23.47 removal_change=81.79 moving_samples=8/8 reopen_change=7.86`。
+`final-*` 六张来自 **2026-11-29T15:07:29 由 HEAD（`601ff22`）重新出的** `build/mvplayer.exe`，在此之前用 14:03 的包跑过的同场景记录（`four-*`）作废但留在目录里备查。采样汇总（`verify4.ps1` 输出）：`motion_before=23.04 removal_change=76.11 moving_samples=8/8 reopen_change=16.08`。
 
 ### 2.5 自审（T2/T3 七条；T1 只做 1/4/5）
 
@@ -298,7 +298,7 @@ $ git status --porcelain --ignored=no | Select-String '\.dsh-tmp|build/'
 
 ---
 
-## §3 审查意见（审核者 fa2ff621-56a6-474f-a262-5b17a8f55d22）（审核者 fa2ff621-56a6-474f-a262-5b17a8f55d22）
+## §3 审查意见（审核者 fa2ff621-56a6-474f-a262-5b17a8f55d22）
 
 <!-- 合并提交的 `Review:` 从这里抄，是审核者的会话 id，不是审核提交号。 -->
 
@@ -320,8 +320,8 @@ P0：0   P1：1   P2：1   P3：2（不打回）
 
 已测：
   C1 验收对账    不过 —— AC5–AC8 有测试；AC1/AC3 由 14:10:35/14:10:45 的 v2d 序列钉住；AC2、AC4 无修复后证据（F1）
-  C2 变异抽查    抽 4 条全红：①playback.go:116 epoch 比较改成恒假 → TestHandoffClosureSkipsRemovedPane 红 ②删 app.go:337 publishPanes → TestRemovePaneUnpublishesBeforeClose 红 ③删 pane.go:290（Clear 的 frameEpoch.Add）→ TestHandoffClosureSkipsRemovedPane 红 ④删 engine_mpv.go:340-342（getDouble 守卫）→ TestEngineMethodsAfterCloseReturn 在 Position 上 SIGSEGV（`_Cfunc_get_double(0x0,…)`）红；还原后 4 文件与备份逐字节相同、`git status --porcelain` 为空
-  C3 接线        缝 = engine_mpv.go 的 closedLocked 守卫（11 处调用点，实测与 §2.5.4 一致）+ app.go:337 的 publishPanes；删掉 getDouble 那条守卫 → 红（同上）；基线实现下同一条测试是 13 s 超时失败（卡死），即用户看到的冻结
+  C2 变异抽查    抽 4 条全红：①internal/ui/playback.go:116 epoch 比较改成恒假 → TestHandoffClosureSkipsRemovedPane 红 ②删 internal/ui/app.go:337 publishPanes → TestRemovePaneUnpublishesBeforeClose 红 ③删 internal/ui/pane.go:291（Clear 的 frameEpoch.Add）→ TestHandoffClosureSkipsRemovedPane 红 ④删 internal/player/engine_mpv.go:340-342（getDouble 守卫）→ TestEngineMethodsAfterCloseReturn 在 Position 上 SIGSEGV（`_Cfunc_get_double(0x0,…)`）红；还原后 4 文件与备份逐字节相同、`git status --porcelain` 为空
+  C3 接线        缝 = internal/player/engine_mpv.go 的 closedLocked 守卫（11 处调用点，实测与 §2.5.4 一致）+ internal/ui/app.go:337 的 publishPanes；删掉 getDouble 那条守卫 → 红（同上）；基线实现下同一条测试是 13 s 超时失败（卡死），即用户看到的冻结
   C4 静默路径    卸载：无弹窗、无错误框，画格消失、状态栏「2 路播放中」→「1 路已暂停」（v2d 序列）；引擎已销毁仍被调用时返回零值且立即返回，不再占锁阻塞 UI
   C5 话术核对    grep 核过 §2.1 的 11 处 closedLocked 调用点（实到 11 + 1 处定义）、§1.4「缝」列的 7 个入口全部命中守卫、§2.5.7 行数（366≠372，F3）、§1.2 与 pane.go 注释的 use-after-free（与 RenderFrame 实现相反，F2）
   C6 复跑门禁    容器内（mvplayer-test:1）：`go vet ./... && go vet -tags mpv ./...` 无输出；`go test -count=1 ./internal/ui/ ./internal/player/` ok；`go test -tags mpv -count=1 ./internal/player/` ok；`go test -race -count=1 ./internal/ui/` ok（23.9 s）
@@ -333,6 +333,46 @@ P0：0   P1：1   P2：1   P3：2（不打回）
 修完回看：①一次 4 路卸载 + 一次重开的真机记录（画格数减少 + 布局切换 + 状态栏路数；§1.7 的证据文件名改成实际存在的名字）②F2 代号取样点挪到 RenderFrame 之前、注释/§1.2 因果改写，并补一条「渲染进行中卸载」的顺序用例。
 ```
 
+### 3.2 第 2 轮
+
+审核者 `fa2ff621-56a6-474f-a262-5b17a8f55d22`，增量 `0de79e9..601ff22`（HEAD `601ff22`），2026-11-29T15:05。
+
+**逐条回应**
+
+- F1(P1) **已解决**。四张图我自己打开核对过：`four-pre2.png`（4 路、状态栏「4 路播放中」，四路 00:07/00:07/00:04/00:04）→ `four-after.png`（3 路、Four→ThreeR、状态栏「3 路播放中」）→ `four-after4s.png`（同一 3 路，HUD 推进到 00:10/00:09/00:10，图标仍 Ⅱ）→ `four-reopen2.png`（回到 4 路、状态栏「4 路播放中」、新画格 mov_bbb 00:03/00:10 在播）。AC2/AC3/AC4 都有修复后的事后记录，§1.7 的证据名也对上了现存文件。
+- F2(P2) **已解决**。`internal/ui/playback.go:108` 现在在 `RenderFrame`（同文件 :109）之前取样；`internal/ui/pane.go` 字段注释与 §1.2 的「更正」块都改成真实因果（Go 堆切片、旧片一帧）。新变异实测：把取样点挪回 `RenderFrame` 之后 → `TestHandoffFrameDroppedWhenPaneUnloadsMidDecode` 红（`internal/ui/remove_test.go:124: a frame decoded before the unload was painted into the cleared pane`），同一轮的 `TestHandoffClosureSkipsRemovedPane` 仍绿 —— 说明新用例钉的确实是取样顺序；还原后与备份 identical。
+- F3(P3) **已解决**：§2.5.7 写 372，实测 372。
+- F4(P3) **已解决**：`TestEngineMethodsAfterCloseReturn` 实测 0.01 s（上一轮 8.03 s）；8 s 等待现在只在 `MVPLAYER_SAMPLE` 给了真素材时才发生，等不到就 `t.Fatalf`。
+
+**新发现（都不打回）**
+
+G1(P3) `.docs/tasks/pane-remove-freeze.md:384`（§4 的 F1 行）与 §2.4 表 | repro: 打开 `four-after4s.png` → 三路 HUD 是 `00:10/00:10`、`00:09/00:10`、`00:10/00:12` | 期望: 描述与截图一致 | 实际: 文档写「三路仍是 00:07/00:10、00:07/00:10、00:07/00:12」| 影响: 只是描述错；结论反而更强（时间推进了 4 s 以上，三路确实在走）
+
+G2(P3) `internal/ui/playback.go:100-108`（取样点在 `beginHandoff` 之后、`RenderFrame` 之前）| repro: 读该段并走一遍顺序——`beginHandoff` 成功 →（UI 线程 `Clear`）→ `epoch := Load()` 取到新代号 → `RenderFrame` 仍从旧 `rp.pl` 出帧 → 闭包比较相等、放行 | 期望: 取样挪到 `beginHandoff` 之前，「本帧生命周期内画格变过」就一律丢弃 | 实际: 还剩 `beginHandoff` → 取样 这段 ns 级窗口（后果同 F2：一帧旧画面，画格往往已不在 stage）| 影响: 只是稳健性；现有两条交接用例都不覆盖这个顺序。不阻塞
+
+G3(P3) 4 路/重开证据来自 14:03:05 构建的 `build/mvplayer.exe`，早于本轮 F2/F4 的改动 | repro: `Get-ChildItem build/mvplayer.exe` → 14:03:05；`four-*.png` → 14:47:02–14:47:16 | 期望: 最好用 HEAD 的二进制重跑一次，或在 §2.4 注明构建时点 | 实际: 证据是上一轮的二进制（引擎守卫与卸载顺序都是同一份，本轮只挪了取样点与注释）| 影响: AC2/AC4 的结论仍成立；只是「修复后的二进制」严格说不等于 HEAD
+
+**闸门残留（不阻塞判定，但 G5 前必须由 owner 自己改）**：§3.1 的 4 个短路径我已改成仓库相对路径，`check-alignment.ps1 … --verify-refs` 现在只剩另一处同类 token —— §4「闸门现状」那句（`.docs/tasks/pane-remove-freeze.md:389`）里还有 4 个「文件名+行号」式短名（app.go 的 337 行、engine_mpv.go 的 340–342 行、pane.go 的 290 行、playback.go 的 116 行），所以仍 exit 3。那段是你的，我没动；另外它「原因只有 §3.1 复审文本里 4 个短路径引用」这句在 §3.1 修好后已不成立，需要改写。§3 标题上一轮的重复「（审核者 …）」我顺手去掉了。
+
+```
+判定：可合并
+P0：0   P1：0   P2：0   P3：3（不打回）
+
+已测：
+  C1 验收对账    过 —— AC1–AC4 的真机记录逐张打开核对过（four-pre2 → four-after → four-after4s；four-reopen2）；AC5–AC8 有测试，AC8 现在两条
+  C2 变异抽查    本轮 1 条新变异：代号取样点挪回 `RenderFrame` 之后 → TestHandoffFrameDroppedWhenPaneUnloadsMidDecode 红、旧用例仍绿；还原后与备份 identical
+  C3 接线        本轮未动接线；上一轮的 `internal/player/engine_mpv.go` closedLocked 守卫（11 处）与 `internal/ui/app.go:337` 的 publishPanes 顺序仍在位
+  C4 静默路径    卸载后无弹窗、无错误框；状态栏「4 路播放中」→「3 路播放中」→ 重开后「4 路播放中」；引擎销毁后调用返回零值
+  C5 话术核对    §4 四行逐条核：372 ✓、0.01 s ✓、新用例变异信息 ✓、MVPLAYER_SAMPLE 门控 ✓、four-after4s 时间 ✗（G1）
+  C6 复跑门禁    容器内（mvplayer-test:1）：`go vet ./... && go vet -tags mpv ./...` 无输出；`go test -count=1 ./internal/ui/ ./internal/player/` ok；`go test -tags mpv -count=1 ./internal/player/` ok 0.224 s；新用例 PASS 0.04 s；close-after 0.01 s
+  C7 真机截图    有 —— 4 路卸载前/后/4 s 后 + 重开，见 F1 行；配 2 路的 v2d 序列
+  D1 设计一致    N/A —— §1.1 写「外观：无」；本轮只改注释、取样点与测试，无视觉变化
+  C8 模块边界与抽象 无导出符号变化、无跨模块 import、`player.go` 接口未动；新增测试类型（unloadDuringRender）未导出
+
+最重的一条：无 P0/P1/P2；三条 P3 分别是证据描述的时间写错（G1）、取样点还剩一段 ns 级窗口（G2）、以及 4 路证据来自上一轮的二进制（G3）。
+修完回看：G1 改描述即可；G2 可选（把取样挪到 beginHandoff 之前）；G3 可选用 HEAD 二进制重跑或注明构建时点。G5 前先把 §4:349 的 4 个短路径改掉，`check-alignment --verify-refs` 才会回到 exit 0。
+```
+
 ---
 
 ## §4 修复记录
@@ -341,12 +381,15 @@ P0：0   P1：1   P2：1   P3：2（不打回）
 
 | F | 改了什么 | 钉住它的测试 | 变异证据 |
 |---|---|---|---|
-| F1(P1) | 补 4 路卸载 + 卸载后重开的**修复后**真机记录；取证方式换成「投递鼠标消息 + `PrintWindow`」，全程不移动光标、不改窗口、不抢焦点；§1.7 的证据名改成实际存在的文件 | `four-pre.png` → `four-after.png` → `four-after4s.png`；`four-reopen.png` → `four-reopen2.png`；`verify4.ps1` 汇总 | `motion_before=23.47 removal_change=81.79 moving_samples=8/8 reopen_change=7.86`；`four-after4s.png`：三路 `00:07/00:10`、`00:07/00:10`、`00:07/00:12`，状态栏「3 路播放中」 |
+| F1(P1) | 补 4 路卸载 + 卸载后重开的**修复后**真机记录；取证方式换成「投递鼠标消息 + `PrintWindow`」，全程不移动光标、不改窗口、不抢焦点；§1.7 的证据名改成实际存在的文件 | `final-pre.png` → `final-after.png` → `final-after4s.png`；`final-reopen.png` → `final-reopen2.png`；`verify4.ps1` 汇总 | `motion_before=23.04 removal_change=76.11 moving_samples=8/8 reopen_change=16.08`；`final-after4s.png`：三路 `00:09/00:10`（▶）、`00:09/00:10`（Ⅱ）、`00:09/00:12`（Ⅱ），状态栏「3 路播放中」 |
 | F2(P2) | 代号取样点从 `RenderFrame` 之后挪到之前（`internal/ui/playback.go:108`）；`internal/ui/pane.go` 字段注释与 §1.2 的「use-after-free」改写成真实后果（旧片一帧），并明确偶发崩溃的根因是「在已销毁的 mpv 句柄上调用 libmpv」 | `TestHandoffFrameDroppedWhenPaneUnloadsMidDecode`（新增） | 把取样点挪回 `RenderFrame` 之后 → 该测试红：`a frame decoded before the unload was painted into the cleared pane` |
 | F3(P3) | §2.5.7 行数 366 → 372 | — | `(Get-Content internal/player/engine_mpv.go).Count` = 372 |
 | F4(P3) | 引擎测试去掉静默 8 s 空等：只有 `MVPLAYER_SAMPLE` 真给了素材时才等 duration 并要求装载成功；默认路径不再声称「live playback chain」 | `TestEngineMethodsAfterCloseReturn` | 该测试从 8.03 s 降到 0.10 s；容器里没有可 demux 素材这件事不再被注释掩盖 |
+| G1(P3) | §2.4 与 §4 里 `four-after4s` 的描述改成实测读数（上一轮写的是上一版包的数） | — | 重跑后 `final-after4s.png` 实测 `00:09/00:10`（▶）、`00:09/00:10`（Ⅱ）、`00:09/00:12`（Ⅱ），状态栏「3 路播放中」 |
+| G2(P3) | 帧代号取样点再往前挪到 `beginHandoff()` **之前**，关掉「拿到交接槽→取样」之间那段窗口 | 既有两条交接用例 + `TestHandoffFrameDroppedWhenPaneUnloadsMidDecode` | 删掉比较 → `TestHandoffClosureSkipsRemovedPane` 红；把取样挪回 `RenderFrame` 之后 → 新用例红；挪到 `beginHandoff()` 之前后全绿 |
+| G3(P3) | 用 HEAD（`601ff22`）在 15:07:29 重新出包并重跑 4 路 + 重开场景，证据换成 `final-*`；上一版包的 `four-*` 标注作废 | `final-*` 六张 + `verify4` 汇总 | `motion_before=23.04 removal_change=76.11 moving_samples=8/8 reopen_change=16.08`；`final-reopen2.png`：`4 路播放中`，新画格 `00:03/00:10`（Ⅱ） |
 
-**闸门现状（如实记）**：`check-alignment.ps1 --verify-refs` 现在 exit 3，原因只有 §3.1 复审文本里 4 个**短路径**引用（`app.go:337`、`engine_mpv.go:340-342`、`pane.go:290`、`playback.go:116`）——§1 的 5 条需求与全部引用本身是绿的（本轮修改前 exit 0，改动后需求区仍 exit 0）。那段是审核者写的，按「只追加，不改写别人写过的内容」我不动它，已请它下一轮改成仓库相对路径。
+**闸门现状（2026-11-29T15:1x 更新）**：`check-alignment.ps1 --verify-refs` **exit 0**。上一轮那句「原因只有 §3.1 的 4 个短路径引用」已不成立——审核者把 §3.1 的四处改成了仓库相对路径，我也把自己这段里的同形短名去掉了。现在 5 条需求全部可追溯，文档里所有 `文件:行` 引用都能解析到真实文件。
 
 **第二轮修改的门禁**（容器内，同上镜像）：
 
