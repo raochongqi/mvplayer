@@ -9,7 +9,7 @@
 | hold-to-seek | T2 | 已合并 main（`e7908b3`，`Review: reviewer-1@2026-11-29T00:40+08:00`）；**未推送**；用户已真机按键验收 | `.docs/tasks/hold-to-seek.md` |
 | pane-seek-step | T2 | 已合并 main（`b575c3c`，`Review: f75c9bc0…`）；**未推送**；画格 −/＋ 按该路档位步进，用户已验收 | `.docs/tasks/pane-seek-step.md` |
 | single-pane-flicker | T2 | 已合并 main（`f0a570c`，`Review: owner4/reviewer-flicker2`）；**未推送**；单路黑闪已修（alpha 异常 3.7%→0），用户已验收 | `.docs/tasks/single-pane-flicker.md` |
-| pane-remove-freeze | 未定（owner 在 §1 定） | 进行中：调研阶段，未写码；用户报「卸掉任一路正在播的视频后所有画格冻结」 | `.docs/tasks/pane-remove-freeze.md`（现在只在 worktree） |
+| pane-remove-freeze | T2 | 已合并 main（`68376a5`，`Review: fa2ff621…`）；**未推送**；卸载不再冻结、重开可播，偶发崩溃同源已堵，用户已验收 | `.docs/tasks/pane-remove-freeze.md` |
 ## 项目概况
 
 - 目标：多 mkv 播放小工具（1～4 路、多布局、独立倍速/跳转、全局控制、历史记忆、可拖分割线）。
