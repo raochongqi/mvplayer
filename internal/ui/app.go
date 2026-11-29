@@ -146,8 +146,8 @@ func (a *App) buildToolbar() fyne.CanvasObject {
 		a.layoutBox.Add(b)
 	}
 
-	prevBtn := newChip("«", func() { a.seekAll(-int64(a.globalStep * 1000)) })
-	nextBtn := newChip("»", func() { a.seekAll(int64(a.globalStep * 1000)) })
+	prevBtn := newChip("«", func() { a.stepAll(-1) })
+	nextBtn := newChip("»", func() { a.stepAll(1) })
 	a.stepSel = widget.NewSelect([]string{"10s", "30s", "60s", "120s"}, func(s string) {
 		if n, ok := parseStep(s); ok {
 			a.globalStep = n
@@ -389,11 +389,11 @@ func (a *App) togglePane(p *Pane) {
 	}
 }
 
-func (a *App) nudgePane(p *Pane, ms int) {
+func (a *App) nudgePane(p *Pane, deltaMs int64) {
 	if p.pl == nil {
 		return
 	}
-	target := p.pl.Position() + int64(ms)
+	target := p.pl.Position() + deltaMs
 	if target < 0 {
 		target = 0
 	}
@@ -433,6 +433,11 @@ func (a *App) toggleAll() {
 }
 
 func (a *App) seekAll(ms int64) { _ = a.ctrl.SeekAll(ms) }
+
+// stepAll moves every pane by one step of the global dropdown: dir is -1 for
+// « and +1 for ». The step is converted to milliseconds by stepMs, the same
+// conversion the per-pane chips use.
+func (a *App) stepAll(dir int) { a.seekAll(int64(dir) * stepMs(a.globalStep)) }
 
 func (a *App) setAllRates(r float64) {
 	for _, p := range a.panes {

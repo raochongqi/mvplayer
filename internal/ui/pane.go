@@ -116,13 +116,15 @@ type Pane struct {
 	rateSel  *widget.Select
 	stepSel  *widget.Select
 	playBtn  *chipButton
+	minusBtn *chipButton
+	plusBtn  *chipButton
 	surface  *canvas.Rectangle
 	image    *canvas.Image
 	onRemove func(*Pane)
 	onRate   func(*Pane, float64)
 	onStep   func(*Pane, int)
 	onToggle func(*Pane)
-	onNudge  func(*Pane, int)
+	onNudge  func(*Pane, int64) // delta in milliseconds
 	onSeekAt func(*Pane, float32)
 
 	stepSeconds int
@@ -161,7 +163,7 @@ type PaneOptions struct {
 	OnRate   func(*Pane, float64)
 	OnStep   func(*Pane, int)
 	OnToggle func(*Pane)
-	OnNudge  func(*Pane, int)
+	OnNudge  func(*Pane, int64) // delta in milliseconds
 }
 
 // NewPane builds an empty pane.
@@ -206,8 +208,8 @@ func NewPane(index int, opts PaneOptions) *Pane {
 	p.stepSel.SetSelected("10s")
 
 	p.playBtn = newChip("Ⅱ", func() { p.toggle() })
-	minBtn := newChip("−", func() { p.nudge(-1) })
-	plusBtn := newChip("＋", func() { p.nudge(1) })
+	p.minusBtn = newChip("−", func() { p.nudge(-1) })
+	p.plusBtn = newChip("＋", func() { p.nudge(1) })
 	closeBtn := newChip("✕", func() {
 		if p.onRemove != nil {
 			p.onRemove(p)
@@ -227,7 +229,7 @@ func NewPane(index int, opts PaneOptions) *Pane {
 	topRow := container.NewHBox(chip(p.title, ColorChipBG), layoutSpacer(), chip(p.badge, ColorAccentWeak))
 	stepBox := container.NewGridWrap(fyne.NewSize(56, 26), p.stepSel)
 	rateBox := container.NewGridWrap(fyne.NewSize(62, 26), p.rateSel)
-	hudRight := container.NewHBox(stepBox, minBtn, p.playBtn, plusBtn, rateBox, closeBtn)
+	hudRight := container.NewHBox(stepBox, p.minusBtn, p.playBtn, p.plusBtn, rateBox, closeBtn)
 	hud := container.NewBorder(nil, nil, container.NewCenter(p.timeLbl), hudRight, p.seek)
 	hudBox := container.NewStack(canvas.NewRectangle(ColorHUD), container.NewPadded(hud))
 	overlay := container.NewBorder(topRow, hudBox, nil, nil, nil)
@@ -363,9 +365,12 @@ func (p *Pane) toggle() {
 	}
 }
 
+// nudge asks the app to step this pane by one of its own steps: dir is -1 for
+// the "−" chip and +1 for "＋", and the delta is converted to milliseconds here
+// so the receiving side never has to know the dropdown's unit.
 func (p *Pane) nudge(dir int) {
 	if p.onNudge != nil {
-		p.onNudge(p, dir*p.stepSeconds)
+		p.onNudge(p, int64(dir)*stepMs(p.stepSeconds))
 	}
 }
 
