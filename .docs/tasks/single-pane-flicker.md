@@ -683,22 +683,29 @@ AC1/AC2 的原始 trace 随 worktree 清理消失，之后要复核按调研文�
 ---
 ## §5 收尾
 
-<!-- parent 写。 -->
-
 - 闸口记录：
+  - G1 规划：`check-alignment --verify-refs` exit 0，定级 T2；根因实测（非推断）：单路 1080p 连播里 1.8% 的纹理上传整帧 alpha=0，Fyne shader 直接丢弃 → 画格深色底透出。
+  - 需求批准（用户 2026-11-29T10:47「行，开工吧」）：单槽握手 + alpha 兜底；`外观：无`，未动 `internal/player/**`。
+  - G3 共 5 轮：第 1 轮需修（F1–F4）、第 2 轮需修（F5–F7）、第 3 轮需修（F8–F10）、第 4 轮需修（F11–F12，纯文档）、第 5 轮 **可合并**（P0/P1/P2/P3 全 0）。
 - 裁定：
-- 合并：
-- 合并后门禁：
-- 清理：
-- 遗留：
+  - 用户对「22 次抓图报警是否为噪声」未单独回答：按 owner 判断**不在本支处理**，记入 §2.6；修完由用户真机验收，若仍肉眼可见再另开任务。
+  - 复现脚本入库（`.docs/investigations/single-pane-flicker-kit/`，4 个 `.ps1`，879 行纯文本）：用户未表态，**parent 默认保留**；理由是该 kit 已被审核者用入库版复算验证（1495 帧 / 1395 上传 / 稳态 1465 / 1369 / 0 / 0），且 F7 的意见就是"重跑命令不能依赖会被清掉的临时脚本"。
+  - 流程偏离（owner 自报并已纠正）：`send_message` 用裸名字 `reviewer-flicker` 导致两次 `unavailable`，误判"审核者失联"而每轮换人，违反"一个任务一个审核者、跨轮复用"；纠正为全路径 `owner4/reviewer-flicker2` 续接，误派的第三人已叫停且未写 §3.3。
+  - 审核者标识：§3 各轮写的是 `owner4/reviewer-flicker[2]`（agent 全路径），非会话 uuid；harness 未向 owner 暴露子代理 uuid，未编造。
+- 合并：`f0a570c`，`Review: owner4/reviewer-flicker2`
+- 合并后门禁：绿。main 上 `scripts/build-windows-docker.ps1` exit 0（容器内 `go vet` 两套 tag + 四包测试 + Windows 交叉编译 + PE/依赖校验）；`git status` 空。
+- 清理：owner4 删掉 `.dsh-tmp/single-pane-flicker/` 121 个文件 / 119.9 MiB（四份原始 trace、扫描 CSV、spike 截图、隔离 APPDATA、`go.mod.bak`、变异备份、960×540 实验素材、27 MB 测试片）；`.docs` 留存件完整（任务文档、调研文档、入库 kit）；探针副本 `third_party/fyne` 已删、`go.mod` 已还原；无悬空容器。worktree `F:/programing/mvplayer_wt/single-pane-flicker` 与分支 `task/single-pane-flicker` 已删。
+- 遗留（进队列，均不阻塞）：
+  1. AC1/AC2 的原始 trace 随 `.dsh-tmp` 清理消失；复核只能按调研文档「测量方法（可复现）」用入库 kit 重跑。
+  2. 用户仍报**卸载任意正在播的画格后所有画格冻结**——已另开任务 `pane-remove-freeze`（本支合并当日发现，是否与本支握手改动有关由该任务判定）。
 
 ### 交接块（parent 换人/上下文耗尽时接这五行）
 
 ```
-停在：
-已批：
-未做：
-勿动：
+停在：已完成并合入 main（f0a570c）；未推送，等用户指令
+已批：无设计锁（外观：无）；修法=单槽握手 + alpha=255 兜底
+未做：git push origin main（用户明确发话才做）
+勿动：internal/player/** 热区；handoff 门的释放路径（beginHandoff/endHandoff 必须成对）
 文档：.docs/tasks/single-pane-flicker.md §0–§5
 ```
 
