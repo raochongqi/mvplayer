@@ -615,6 +615,50 @@ F12(P3，不打回) C5 | .docs/tasks/single-pane-flicker.md §4 的 F8 行
 **修完回看**：F11（一个数字：20 → 27，或直接写 3.7%）。F12 顺手。代码、测试、`go.mod`/`third_party`、
 kit 的脚本行为都不用再动。
 
+### 3.5 第 5 轮（审核者 owner4/reviewer-flicker2，2026-11-29）
+
+区间 `b575c3c0..3b32cb5`；增量 `63db3c4..3b32cb5` 只动两份 `.docs`（77 行）：
+`git diff 63db3c4..3b32cb5 -- internal/ go.mod go.sum scripts/ .docs/investigations/single-pane-flicker-kit/` 全空，
+且 `git diff f3b2ff4..HEAD -- internal/` 仍为空——生产码与测试自第 2 轮起逐字节未变。基线 `git status --porcelain` 为空。
+
+```
+判定：可合并
+P0：0   P1：0   P2：0   P3：0
+```
+
+**上一轮 findings 复核**
+
+- **F11 已修**：调研文档 `:30` 结论改为「3.7% 的纹理上传 alpha 被写坏（约每 27 次 1 次）」，
+  与同行证据 `2133 / 78 = 27.3`、`3.7%` 一致；首版 campaign 的 `1/21.6` 不再出现（`每 20` 搜 0 命中）。
+- **F12 已修**：§4 的 F8 行改成「`drive.ps1:243` 原来…（修复后是 `:245`，因为头注释多了两行）」，
+  与 `git show f682052:…/drive.ps1` 的 243 行一致。
+- 附带：§4「机械修正」的计数随 §3.4 新增的一处 `playback.go` 引用从 7 改 8，与实际 grep（5 行号 + 1 行区间 + 2 处 playback）一致。
+
+**已测**
+
+- **C1 验收对账** — 过。AC1/AC2：留存四份 trace + 入库 kit + 一次实跑 e2e（第 4 轮我用**入库的** `analyze-trace.ps1`
+  复算 `trace-kit-e2e.log` → 1495 帧 / 1395 上传、稳态 1465 / 1369 / 0 / 0、panes=1）。
+  AC3/AC4/AC5：5 条测试，本轮重跑全 PASS。
+- **C2 变异抽查** — 本轮与上一轮代码逐字节相同（`f3b2ff4..HEAD` 的 `internal/` 为空）；同一份字节上
+  M5（`beginHandoff` 恒真）在第 3、4 轮各红一次（`:68`、`:118`），还原后 `git status` 为空。
+  本轮不再重复变异——没有新字节可变。
+- **C3 接线** — 未变（`internal/ui/playback.go:100` 占门、`:110` `defer pane.endHandoff()`）。通过。
+- **C4 静默路径** — 未变（丢一帧→下一 tick 恢复；解码失败立即放门）。通过。
+- **C5 话术核对** — 通过。本轮改的两处文本与数据/旧文件行号一致；
+  `check-alignment.ps1 … -VerifyRefs` 实跑 → `✓ 引用完整：2 条要求全部可追溯 / ✓ 引用目标都存在`，exit 0；
+  「机械修正 8 处」与实际相符。
+- **C6 复跑门禁** — 容器 `golang:1.27.4-bookworm`：`go test ./internal/ui/ -run 'Handoff|SetFrame' -v` → 5 条全 PASS；
+  `go test ./internal/ui/ -count=1` → `ok 2.559s`；`go vet ./internal/ui/` 干净。全量留给 parent 在主干跑。
+- **C7 真机截图** — 沿用 `evidence/final-smoke.png`（本轮无 UI 改动；单路 00:04/00:10 有画面）。
+- **D1 设计一致** — N/A：`外观：无`，本轮零 UI 改动。
+- **C8 模块边界与抽象** — 本轮零代码改动，生产码导出符号仍 +0；kit 是 `.docs` 纯文本，目录里只剩 4 个 `.ps1`、无运行产物。
+
+**最重的一条**：没有。文档账全部结清，代码/测试自第 2 轮起未动且第 2–5 轮验证一致；这条分支可以进主干。
+
+**修完回看**：无需再修。合并提交的 `Review:` 段抄本节判定即可；`§5 收尾` 由 parent 写。
+合并前请确认 `.dsh-tmp/single-pane-flicker/` 仍是未提交状态（`git status` 应为空）；
+AC1/AC2 的原始 trace 随 worktree 清理消失，之后要复核按调研文档「测量方法（可复现）」用入库 kit 重跑。
+
 ---
 
 ## §4 修复记录
