@@ -6,8 +6,12 @@ import (
 	"fyne.io/fyne/v2"
 )
 
-// frozenAt pauses a pane and parks it at pos so positions are deterministic:
-// the stub engine advances Position() with wall time while it plays.
+// frozenAt parks a pane at pos and pauses it, so the assertions read exact
+// milliseconds: newTestApp injects the fake video from frames_test.go, whose
+// Position() only moves on SeekTo and ignores the pause flag (the panel's own
+// play state is not what these tests check). The pause is kept so this helper
+// also stays deterministic if a test swaps in an engine that advances while
+// playing.
 func frozenAt(t *testing.T, p *Pane, pos int64) {
 	t.Helper()
 	if err := p.pl.Pause(); err != nil {
