@@ -251,21 +251,71 @@ appdata  evidence  mut
 
 过程产物全在 `.dsh-tmp/pane-seek-step/`（真机截图 8 张、`rm.ps1` 驱动脚本、隔离的 `appdata`（history.json）、变异测试备份 `mut/`、两份基线文件），随 worktree 消失；`.docs/` 里只有任务文档。
 
+**§2 更正（第 1 轮审核 F1/F3，2026-11-29T09:35）**
+
+- §2.3 与 §2.5-6 把真机读到的 `position_ms: 9999` 写成「被片尾夹紧」——**不准确**。点 ＋ 时位置是 0，目标 0+10000=10000 小于时长 10026，`internal/ui/app.go:400` 的夹紧分支根本没走到；9999 是 mpv `seek 10.000 absolute+exact` 之后读回的 `time-pos`（9.999s，毫秒截断），随后播放剩下的 26ms 到片尾才让状态变成「已暂停」。结论不变（一次点击 = 10 秒量级），来由按更正后的写。
+- §2.7 写「真机截图 8 张」：`evidence/` 里实际是 `rm-01`–`rm-10` 共 10 张 png，再加 `crop-hud.png`，共 11 个文件。
+
 ---
 
-## §3 审查意见
+## §3 审查意见（审核者 f75c9bc0-4613-4f90-8600-951ed2311545）
 
-<!-- owner 写标题：`## §3 审查意见（审核者 <标识>）`（T1 写 `## 审查（审核者 <标识>）`）——
-     合并提交的 `Review:` 从这里抄，是审核者的会话 id，不是审核提交号。
-     审核者写下面各轮，逐条编号，四要素：位置 / repro / 期望 / 实际（+影响）。 -->
-
-### 3.1 第 1 轮
+### 3.1 第 1 轮（2026-11-29）
 
 ```
-F1(P0) <file:line> | repro: <命令/测试> | 期望: <…> | 实际: <…> | 影响: <用户会怎样>
-```
+判定：可合并
+P0：0   P1：0   P2：0   P3：4（不打回）
 
-没有 finding 就写「无」。判定：<可合并 / 需修>（不要预填一个结论；预填的 finding 和结论会被当成真的读）
+已测：
+  C1 验收对账    过：AC1–AC5 各有 step_test.go 用例且断言具体值；AC6 走既有
+                 TestShortcutArrowsSeekTenSeconds（本支未改，git diff 为空）；AC7 由
+                 AC1/AC2 的精确 10000ms 断言钉住（比「≥1000ms」更严）
+  C2 变异抽查    5 条全红：stepMs 去 ×1000（19990/20010/20060/20030）、删
+                 pane.go:373 的 p.onNudge(...)（位置不动 20000）、− 按钮接 p.nudge(1)
+                 （30000）、nudgePane 删片尾夹紧（605000）、stepAll 跳过 stepMs
+                 （20030）。变异在 .dsh-tmp/pane-seek-step/rev 副本里做，
+                 生产树零改动；还原后副本 37 个文件与生产逐文件 sha256 一致，
+                 git status --porcelain 为空
+  C3 接线        过：删 pane.go:373 的 p.onNudge(...) ⇒ TestPaneMinus/Plus 红；
+                 按钮级接线由「− 接 +1」变异钉住（点的是 chipButton 本身）
+  C4 静默路径    过：p.pl==nil 直接返回；自定义档 parseStep 失败时 stepSeconds
+                 保持原值（未加「失败落 10s」兜底）
+  C5 话术核对    过（除 P3）：无新增导出符号、chip/stage/toolbar/holdseek/
+                 interaction_test 未动、gofmt 基线脏而 step_test.go/util.go 干净，
+                 均用 git diff / grep / 容器内 gofmt 实测核对
+  C6 复跑门禁    容器 golang:1.27.4-bookworm：go vet ./internal/... &&
+                 go test -count=1 ./internal/... → history/layout/player/ui 四包 ok；
+                 go test -race ./internal/ui -run 新增 5 条 → PASS（无 DATA RACE）
+  C7 真机截图    有：rm-06 00:03/00:10 → rm-07 00:10/00:10（点 ＋）→ rm-09
+                 00:00/00:10（点 −），history.json position_ms=9999、duration_ms=10026。
+                 exe 9:07 构建、提交 9:14，证据与修复后的量级一致（修复前一次点击约 10ms）
+  D1 设计一致    N/A：§1.1 写「外观：无」，diff 无 widget/theme/布局改动，± 的
+                 位置与顺序未变（crop-hud.png 可见 10s / − / Ⅱ / ＋ / 1.0× / ✕ 原序）
+  C8 模块边界    过：无新增导出符号、无跨模块 import；stepMs/stepAll 均包内；
+                 §1.4 声明的「已有接口吸收」落实为一个换算点，画格与工具栏两处都调它；
+                 PaneOptions.OnNudge 的 int→int64 只在包内使用（全仓 grep 无外部调用点）
+
+findings（全为 P3，不打回）：
+F1(P3) .docs/tasks/pane-seek-step.md:207,222 | repro: 0+10s=10000 < duration 10026；
+       按 app.go:400 只有 target>d 才夹紧 | 期望: 把 9999ms 的来由写成引擎 seek 取整/片尾 |
+       实际: 两处写成「被片尾夹紧」 | 影响: 证据解读偏差，不影响修复结论
+F2(P3) internal/ui/step_test.go:9-10 | repro: newTestApp 的 factory（ui_test.go:59）
+       返回 frames_test.go 的 fakeVideo，其 Position() 是静态的 | 期望: 注释说明 pause
+       是为固定假引擎 | 实际: 注释说「stub engine 随 wall time 前进」 | 影响: 维护者会
+       误认这些用例跑在 engine_stub 上（pause 本身无害）
+F3(P3) .docs/tasks/pane-seek-step.md:252 | repro: Get-ChildItem
+       .dsh-tmp/pane-seek-step/evidence | 期望: 张数与目录一致 | 实际: 写「真机截图
+       8 张」，实有 rm-*.png 10 张 + crop-hud.png | 影响: 无
+F4(P3) 工作区根字面名目录 `F:`（8:44:43 生成，内含 programing/mvplayer/.git/info/
+       exclude） | repro: Get-ChildItem -Force | 期望: 过程产物只在 .dsh-tmp | 实际:
+       工作区根多一个空壳目录（未跟踪、不进 diff，非本支产物） | 影响: 无；
+       建议 parent 收尾时清理
+
+最重的一条：P0/P1/P2 全 0；修复本身正确，P3 只是文档/注释与计数偏差，无用户可见错误。
+B 项分歧（真机只量到「一次≈10s」量级，精确 10s 由单测钉住）已在 §2.5.6 主动申报，
+不构成隐瞒。
+修完回看：无（可合并）。所有者若顺手可改 F1/F2；F3/F4 交收尾。
+```
 
 ---
 
@@ -273,8 +323,14 @@ F1(P0) <file:line> | repro: <命令/测试> | 期望: <…> | 实际: <…> | �
 
 <!-- owner 写。对每条 finding 的回应。 -->
 
+第 1 轮结论：**可合并**（P0 0 / P1 0 / P2 0 / P3 4）。4 条 P3 里改了 2 条（F1/F2 属文档与注释准确性，改了不会动行为；F1 还附了代码侧复核），F3/F4 只更正文字/移交收尾，没有改任何生产代码——所以**不需要复审**：`git diff ba6b40f..HEAD -- internal/ui/*.go` 除 F2 的注释外无变化。
+
 | F | 改了什么 | 钉住它的测试 | 变异证据 |
 |---|---|---|---|
+| F1(P3) §2.3 / §2.5-6 把 9999ms 归因于「片尾夹紧」 | 追加 §2 更正：目标 0+10000=10000 < 时长 10026，`internal/ui/app.go:400` 的夹紧分支未命中；9999 是 `seek 10.000 absolute+exact` 之后读回的 `time-pos`（毫秒截断），随后播完剩余 26ms 到片尾才变「已暂停」。复核：`internal/ui/app.go:396`–`402` 的夹紧只在 `target > d` 时生效 | 无（表述问题） | — |
+| F2(P3) `internal/ui/step_test.go:9` 注释说引擎随 wall time 前进 | 改成事实：`newTestApp` 注入的是 `internal/ui/frames_test.go:20` 的 `fakeVideo`，`Position()` 只在 `SeekTo` 时变、忽略 pause 标志；保留 `Pause()` 是为了将来换成会走的引擎也稳定 | 5 条用例本身（改前改后都绿） | 改完重跑 `-run 'TestPane|TestGlobalStep|TestShortcutArrows'` 与 `-race`，全绿 |
+| F3(P3) §2.7 写「真机截图 8 张」 | 追加 §2 更正：实际 `rm-01`–`rm-10` 10 张 + `crop-hud.png`，共 11 个文件 | 无（计数问题） | — |
+| F4(P3) 工作区根的字面名目录 `F:` | **不改，交 parent 收尾**：`Get-ChildItem -Recurse -Force .\F` → 0 项（空壳），8:44:43 建档时产生，非本支产物、未被 git 跟踪（`git status --porcelain` 为空）。它不在 §1.3 的禁止触碰清单里，但也不属本任务所有权，留给 parent 在建档/收尾时删除 | — | — |
 
 ---
 
