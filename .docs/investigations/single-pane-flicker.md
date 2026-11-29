@@ -27,7 +27,7 @@
 | # | 结论 | 等级 | 证据 |
 |---|---|---|---|
 | 1 | shader 丢弃 alpha<0.01 的像素 | 实测 | `third_party/fyne/internal/painter/gl/shaders/simple.frag`（本地打了 trace 补丁的 Fyne 2.8.2 副本） |
-| 2 | 修复前单路：约每 20 次纹理上传就有 1 次 alpha 被写坏 | 实测 | `.dsh-tmp/single-pane-flicker/evidence/trace-pre-single.log`（留存）：整轮 2133 次上传——整帧透明 31（1.4%）、部分透明 47（2.2%）、完全不透明 2055（96.3%）；稳态窗口 2105 次上传里 30 + 47 = 77 次异常（3.7%） |
+| 2 | 修复前单路：3.7% 的纹理上传 alpha 被写坏（约每 27 次 1 次） | 实测 | `.dsh-tmp/single-pane-flicker/evidence/trace-pre-single.log`（留存）：整轮 2133 次上传——整帧透明 31（1.4%）、部分透明 47（2.2%）、完全不透明 2055（96.3%）；稳态窗口 2105 次上传里 30 + 47 = 77 次异常（3.7%） |
 | 3 | 透明帧当帧上屏的就是画格底色 | 实测 | `.dsh-tmp/.../evidence/trace-pre-single.log`：稳态 77 次 alpha 异常里 **74 次当帧 `FB min < 60`**（整轮 78 次里 75 次），最小 32.33（=`#1E2023` 亮度 31.7）；修复后 `trace-post-single.log` 同口径 0/0 |
 | 4 | 单路连续播放时屏幕抓图可见整块底色 | 实测 | `.dsh-tmp/single-pane-flicker/evidence/spikes7/spike-61810.png`（画面区为纯 `#1E2023`，HUD/标题/进度条都在） |
 | 5 | 竞态位置 | 实测 | `internal/ui/playback.go:94-98`（`vr.RenderFrame` 的返回缓冲交给 `doAsync`）、`internal/player/engine_mpv.go:283-299`（`e.bufs[2]` 轮转 + 补 alpha）、`internal/ui/pane.go:341-360`（`draw.Draw` 从该缓冲拷贝） |
