@@ -149,6 +149,15 @@ type Pane struct {
 	// background on screen — the reported single-video black flash.
 	handoff atomic.Bool
 
+	// frameEpoch counts how often this pane's content was replaced (Clear or
+	// SetFile). The render loop samples it before decoding and the canvas side
+	// re-reads it before copying, so a frame that was decoded for a file this
+	// pane no longer holds is dropped instead of painted — one stale frame, and
+	// the pane never shows the previous file once it has been unloaded. (The
+	// decoded pixels themselves are a Go slice, so this is about showing the
+	// right file, not about a read of freed memory.)
+	frameEpoch atomic.Uint64
+
 	// frameW/frameH is the pixel size the renderer must produce for this pane:
 	// pane size × canvas scale, capped at 1080p (the GPU upscales the rest). It
 	// is written from the UI thread (stage layout) and read by the render loop.
@@ -263,6 +272,7 @@ func (p *Pane) SetFile(path string) {
 	p.Path = path
 	p.title.SetText(shortName(path))
 	p.title.Refresh()
+	p.frameEpoch.Add(1)
 }
 
 // Clear empties the pane.
@@ -278,6 +288,7 @@ func (p *Pane) Clear() {
 	p.pendingSeek.Store(0)
 	p.playBtn.SetText("▶")
 	p.SetBaseRateDisplay(1)
+	p.frameEpoch.Add(1)
 }
 
 // SetProgress updates HUD time and bar (pos/dur in ms).
