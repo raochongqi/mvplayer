@@ -327,27 +327,32 @@ func (a *App) refreshLayoutButtons() {
 	}
 }
 
+// removePane unloads one pane. The pane leaves the published snapshot *before*
+// its engine is destroyed: the playback loops work from a copy of that snapshot
+// and call into every player in it, and a call that lands after Close must not
+// reach a destroyed mpv handle — that is what froze every pane.
 func (a *App) removePane(p *Pane) {
 	a.recordPane(p)
+	p.Clear()
+	a.publishPanes()
 	if p.pl != nil {
-		_ = p.pl.Close()
-		a.ctrl.RemoveAt(a.playerIndex(p.pl))
-		for i, pl := range a.players {
-			if pl == p.pl {
+		pl := p.pl
+		p.pl = nil
+		a.ctrl.RemoveAt(a.playerIndex(pl))
+		for i, q := range a.players {
+			if q == pl {
 				a.players = append(a.players[:i], a.players[i+1:]...)
 				break
 			}
 		}
-		p.pl = nil
+		_ = pl.Close()
 	}
-	p.Clear()
 	a.stage.SetPanes(a.visiblePanes())
 	a.relayoutForCount()
 	a.refreshLayoutButtons()
 	a.saveHistory()
 	a.refreshHistoryChip()
 	a.refreshRateUI()
-	a.publishPanes()
 }
 
 func (a *App) playerIndex(pl player.Player) int {

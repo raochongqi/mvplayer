@@ -133,6 +133,9 @@ func NewEngine() (*Engine, error) {
 func (e *Engine) SetOption(name, value string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closedLocked() {
+		return nil
+	}
 	cn, cv := C.CString(name), C.CString(value)
 	defer C.free(unsafe.Pointer(cn))
 	defer C.free(unsafe.Pointer(cv))
@@ -146,6 +149,9 @@ func (e *Engine) SetOption(name, value string) error {
 func (e *Engine) Open(path string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closedLocked() {
+		return nil
+	}
 	cmd := fmt.Sprintf("loadfile %q", path)
 	cc := C.CString(cmd)
 	defer C.free(unsafe.Pointer(cc))
@@ -156,7 +162,10 @@ func (e *Engine) Open(path string) error {
 	return nil
 }
 
-// Close terminates the instance.
+// Close terminates the instance. After Close returns, every other method is a
+// no-op returning zero values: the playback loops work from pane snapshots they
+// copied earlier, so a call can arrive after the pane was unloaded, and it must
+// never reach the freed mpv handle.
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -169,8 +178,15 @@ func (e *Engine) Close() error {
 		e.rctx = nil
 	}
 	C.mpv_terminate_destroy(e.handle)
+	e.handle = nil
 	return nil
 }
+
+// closedLocked reports whether the mpv instance has already been destroyed. It
+// must be called with e.mu held: Close frees the handle under the same lock, so a
+// method that checks this after acquiring the lock can never touch a freed handle
+// even when its caller still holds a stale pane snapshot.
+func (e *Engine) closedLocked() bool { return e.closed || e.handle == nil }
 
 // Play starts playback. When the file already reached its end (keep-open holds
 // the last frame) a plain unpause does nothing, so rewind to 0 first: pressing
@@ -178,6 +194,9 @@ func (e *Engine) Close() error {
 func (e *Engine) Play() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closedLocked() {
+		return nil
+	}
 	if e.endedLocked() {
 		if err := e.seekLocked(0); err != nil {
 			return err
@@ -197,6 +216,9 @@ func (e *Engine) Ended() bool {
 }
 
 func (e *Engine) endedLocked() bool {
+	if e.closedLocked() {
+		return false
+	}
 	var v C.int
 	name := C.CString("eof-reached")
 	defer C.free(unsafe.Pointer(name))
@@ -210,6 +232,9 @@ func (e *Engine) endedLocked() bool {
 func (e *Engine) Paused() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closedLocked() {
+		return false
+	}
 	var v C.int
 	name := C.CString("pause")
 	defer C.free(unsafe.Pointer(name))
@@ -227,6 +252,9 @@ func (e *Engine) SeekTo(ms int64) error {
 }
 
 func (e *Engine) seekLocked(ms int64) error {
+	if e.closedLocked() {
+		return nil
+	}
 	secs := float64(ms) / 1000.0
 	args := []string{"seek", fmt.Sprintf("%.3f", secs), "absolute+exact"}
 	cargs := make([]*C.char, len(args)+1)
@@ -251,6 +279,9 @@ func (e *Engine) Duration() int64 { return int64(e.getDouble("duration") * 1000)
 func (e *Engine) SetRate(rate float64) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closedLocked() {
+		return nil
+	}
 	v := C.double(ClampRate(rate))
 	name := C.CString("speed")
 	defer C.free(unsafe.Pointer(name))
@@ -267,17 +298,21 @@ func (e *Engine) Rate() float64 { return e.getDouble("speed") }
 func (e *Engine) WaitEvent() (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closedLocked() {
+		return 0, nil
+	}
 	ev := C.mpv_wait_event(e.handle, 0.1)
 	return int(ev.event_id), nil
 }
 
 // RenderFrame draws the current video frame at w×h into an RGBA image.
 // The software renderer writes rgb0 (alpha 0); the alpha byte is filled with
-// 255 so canvas.Image composites it.
+// 255 so canvas.Image composites it. A closed engine produces no frame instead
+// of touching the destroyed render context.
 func (e *Engine) RenderFrame(w, h int) (image.Image, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.rctx == nil || e.closed || w <= 0 || h <= 0 {
+	if e.closedLocked() || e.rctx == nil || w <= 0 || h <= 0 {
 		return nil, false
 	}
 	n := w * h * 4
@@ -302,6 +337,9 @@ func (e *Engine) RenderFrame(w, h int) (image.Image, bool) {
 func (e *Engine) getDouble(name string) float64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closedLocked() {
+		return 0
+	}
 	var v C.double
 	cn := C.CString(name)
 	defer C.free(unsafe.Pointer(cn))
@@ -318,6 +356,9 @@ func (e *Engine) setFlag(name string, on bool) error {
 }
 
 func (e *Engine) setFlagLocked(name string, on bool) error {
+	if e.closedLocked() {
+		return nil
+	}
 	v := 0
 	if on {
 		v = 1

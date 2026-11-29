@@ -106,8 +106,16 @@ func (a *App) renderOnce() {
 			continue
 		}
 		pane := rp.pane
+		// The frame belongs to the engine buffer, which Close releases. If the
+		// pane is unloaded (or given another file) before the canvas side runs,
+		// copying it would read freed memory, so the generation is checked again
+		// on the Fyne goroutine.
+		epoch := pane.frameEpoch.Load()
 		doAsync(func() {
 			defer pane.endHandoff()
+			if pane.frameEpoch.Load() != epoch {
+				return
+			}
 			pane.SetFrame(img)
 		})
 	}
