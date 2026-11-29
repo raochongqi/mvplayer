@@ -178,7 +178,7 @@ worktree：`F:/programing/mvplayer_wt/pane-remove-freeze`
 | AC | 测试名（外观任务可加截图名） |
 |---|---|
 | AC1 2 路时卸载正在播放的一路，其余画格持续出帧 | `evidence/user-1408-2panes.png`、`user-1411-1pane.png`（用户真机）+ `v2d-remove-right-pre-0.png` → `v2d-after.png` |
-| AC2 4 路同 AC1 | `evidence/final-pre2.png` → `final-after.png` → `final-after4s.png`（Four → ThreeR，`00:09/00:10` ▲、`00:09/00:10` Ⅱ、`00:09/00:12` Ⅱ，状态栏「3 路播放中」）+ `verify4` 汇总：`motion_before=23.04 removal_change=76.11 moving_samples=8/8` |
+| AC2 4 路同 AC1 | `evidence/final-pre2.png` → `final-after.png` → `final-after4s.png`（Four → ThreeR，`00:09/00:10` ▶、`00:09/00:10` Ⅱ、`00:09/00:12` Ⅱ，状态栏「3 路播放中」）+ `verify4` 汇总：`motion_before=23.04 removal_change=76.11 moving_samples=8/8` |
 | AC3 卸载后 HUD 与状态栏继续更新（时间推进、路数减一） | AC1/AC2 截图里的 HUD 时间与状态栏路数：`2 路播放中` → `1 路已暂停`（2 路）；`4 路` → `3 路播放中`，三路 HUD 都在推进（4 路） |
 | AC4 卸载后再打开视频能正常播放 | `final-reopen.png` → `final-reopen2.png`（`4 路播放中`，新画格 `00:03/00:10` Ⅱ）+ `verify4` 的 `reopen_change=16.08` |
 | AC5 `Engine.Close()` 之后所有方法立即返回零值、不碰句柄 | `TestEngineMethodsAfterCloseReturn` |
@@ -371,6 +371,47 @@ P0：0   P1：0   P2：0   P3：3（不打回）
 
 最重的一条：无 P0/P1/P2；三条 P3 分别是证据描述的时间写错（G1）、取样点还剩一段 ns 级窗口（G2）、以及 4 路证据来自上一轮的二进制（G3）。
 修完回看：G1 改描述即可；G2 可选（把取样挪到 beginHandoff 之前）；G3 可选用 HEAD 二进制重跑或注明构建时点。G5 前先把 §4:349 的 4 个短路径改掉，`check-alignment --verify-refs` 才会回到 exit 0。
+```
+
+### 3.3 第 3 轮
+
+审核者 `fa2ff621-56a6-474f-a262-5b17a8f55d22`，增量 `601ff22..737281f`（HEAD `737281f`），2026-11-29T15:16。
+
+**逐条回应**
+
+- G1(P3) **已解决**。`final-after4s.png` 我自己打开核过：三路读数 `00:09/00:10`（▶）、`00:09/00:10`（Ⅱ）、`00:09/00:12`（Ⅱ），状态栏「3 路播放中」—— §2.4 与 §4 的更正与截图完全一致，§1.7 的 AC2 行也换成了 `final-*` 与新读数。
+- G2(P3) **已解决**。`internal/ui/playback.go` 里 `epoch := pane.frameEpoch.Load()` 现在位于 `beginHandoff()` 之前；这样「拿到交接槽 → 取样」那段窗口不再存在，本帧生命周期内画格一旦变过就必然代号不等。
+- G3(P3) **已解决**。`final-*` 六张时间 15:08:28–15:08:47，`build/mvplayer.exe` 15:07:29（晚于 `601ff22`）：`final-pre2`（4 路、「4 路播放中」）→ `final-after4s`（3 路、ThreeR、「3 路播放中」，三路 HUD 都在 9 s 段）→ `final-reopen2`（4 路、「4 路播放中」、新画格 mov_bbb `00:03/00:10` Ⅱ 在播）。4 路卸载与「卸载后重开」在 HEAD 的包上复现良好。
+
+**闸门**：`check-alignment.ps1 … --verify-refs` 实测 **exit 0**（「✓ 引用完整：5 条要求全部可追溯 / ✓ 引用目标都存在」）；§4 那句也按实际改写过了。
+
+**复跑**
+
+- 容器内 `go vet ./...` + `go vet -tags mpv ./...` 无输出；`go test -count=1 ./...` 四包 ok（ui 2.586 s）；`go test -tags mpv -count=1 ./internal/player/` ok 0.235 s；四条交接/卸载用例（`TestHandoffClosureSkipsRemovedPane`、`TestHandoffFrameDroppedWhenPaneUnloadsMidDecode`、`TestRemovePaneUnpublishesBeforeClose`、`TestLoopsKeepRunningAfterRemove`）全 PASS。
+- 本轮变异 2 条：①把取样挪回 `beginHandoff()` 之后 → 两条交接用例仍全绿（说明 G2 这个顺序没有测试钉住；§4 的变异列本来就写成「挪到之前后全绿」，不算虚报）②把代号比较改成恒假 → 上述两条交接用例双红，守卫本身仍被钉住。两次都还原到与备份 identical。
+
+**观察（不计 finding）**
+
+- G2 那个顺序没有任何测试能钉住（回退全绿）。注释已写明理由，够了；要钉它得造一条「交接槽被占用期间画格被清空」的用例，收益很小，不建议为它再开一轮。
+- §1.7 的 AC2 行用「▲」表示图标，§2.4/§4 用「▶」，截图里是 ▶ —— 纯文案符号不一致。
+
+```
+判定：可合并
+P0：0   P1：0   P2：0   P3：0（前两轮的 F1–F4、G1–G3 全部关闭）
+
+已测：
+  C1 验收对账    过 —— AC1–AC4 的证据全部换成 HEAD 包的 final-* 记录并逐张打开核对；AC5–AC8 的测试都在
+  C2 变异抽查    2 条：取样回退到 beginHandoff 之后 → 全绿（G2 未被钉住，已如实申报）；代号比较恒假 → 双红；两次还原 identical
+  C3 接线        未变（closedLocked 守卫 + publishPanes 顺序）
+  C4 静默路径    未变；final 系列无弹窗，状态栏路数 4 → 3 → 4
+  C5 话术核对    核了 §1.7 的 AC2/AC3/AC4 三行、§2.4 六行、§4 三行：读数、时间戳、构建时间全部对得上（▲/▶ 的符号差异见观察）
+  C6 复跑门禁    容器内：vet ×2 无输出；go test ./... 四包 ok；-tags mpv player ok 0.235 s；四条交接/卸载用例全 PASS
+  C7 真机截图    有 —— final-pre2 → final-after4s → final-reopen2，4 路卸载与重开都在 HEAD 的包上
+  D1 设计一致    N/A —— §1.1 写「外观：无」；本轮只挪取样点与改文档
+  C8 模块边界与抽象 无导出符号 / 接口 / import 变化
+
+最重的一条：无待修项；G1–G3 均已关闭，`check-alignment --verify-refs` 回到 exit 0。
+修完回看：无；合并后按 §5 走主干全量门禁即可。
 ```
 
 ---
