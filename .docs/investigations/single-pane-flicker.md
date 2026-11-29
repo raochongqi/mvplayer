@@ -27,33 +27,40 @@
 | # | 结论 | 等级 | 证据 |
 |---|---|---|---|
 | 1 | shader 丢弃 alpha<0.01 的像素 | 实测 | `third_party/fyne/internal/painter/gl/shaders/simple.frag`（本地打了 trace 补丁的 Fyne 2.8.2 副本） |
-| 2 | 视频纹理有 1.8% 整帧透明、2.9% 部分透明 | 实测 | `trace.log`（最后一次真机运行）：`PIX mean=… alpha0=2073600/2073600` 共 35 条；`0<alpha0<n` 共 56 条；`alpha0=0` 共 1873 条 |
-| 3 | 应用上屏过一帧没有画面的画格 | 实测 | `trace.log` 10:33:46.701 帧：`FB mean=32.33`、`FRONT mean=32.33`、同帧 `alpha0=2073600/2073600`；`#1E2023` 的亮度为 31.7 |
+| 2 | 修复前单路：视频纹理 3.7% 整帧透明、部分透明同类 | 实测 | `.dsh-tmp/single-pane-flicker/evidence/trace-pre-single.log`（留存）：上传 2133 次，其中 `alpha0=2073600/2073600` 31 条、`0<alpha0<n` 47 条、完全透明 0 条的补集 2055 条；稳态窗口内对应 30 + 47 = 77 次 |
+| 3 | 透明帧当帧上屏的就是画格底色 | 实测 | `.dsh-tmp/.../evidence/trace-pre-single.log`：77 次 alpha 异常里 **75 次当帧 `FB min < 60`**，最小 32.33（=`#1E2023` 亮度 31.7）；修复后 `trace-post-single.log` 同口径 0/0 |
 | 4 | 单路连续播放时屏幕抓图可见整块底色 | 实测 | `.dsh-tmp/single-pane-flicker/evidence/spikes7/spike-61810.png`（画面区为纯 `#1E2023`，HUD/标题/进度条都在） |
 | 5 | 竞态位置 | 实测 | `internal/ui/playback.go:94-98`（`vr.RenderFrame` 的返回缓冲交给 `doAsync`）、`internal/player/engine_mpv.go:283-299`（`e.bufs[2]` 轮转 + 补 alpha）、`internal/ui/pane.go:341-360`（`draw.Draw` 从该缓冲拷贝） |
 | 6 | 解码尺寸不是变量 | 实测 | 把 `maxFrameW/H` 临时改为 960×540 重跑 75s：屏幕判据 19 次（原 9~23 次），alpha 异常照旧 |
 | 7 | Fyne 的 `Refresh` 只是排期，绘制是异步的；闪色=主题背景色 | 文档 | [fyne-io/fyne#4611](https://github.com/fyne-io/fyne/issues/4611)（维护者 andydotxyz 原话，及报告者「深色主题下闪黑、浅色主题下闪白」） |
 | 8 | 频繁改 `image.Image` 再 `Refresh` 会出现整块空白 | 文档 | [fyne-io/fyne#863](https://github.com/fyne-io/fyne/issues/863)（closed 为 #829 的重复：非主 goroutine 跑 `Run()`；本仓库不属此列） |
 
+> **引文口径（复审 F5 后订正）**：最初那份 10:33 的单路 trace 在写 §2 时被清理掉了，
+> 它记录的「1964 次上传 / 35 全透明 / 56 部分透明 / 10:33:46.701 单帧 FB=32.33」已无文件可指。
+> 本节改成指向**仍留存的** `trace-pre-single.log` / `trace-post-single.log` / `trace-pre-four.log` /
+> `trace-post-four.log`（读数见下表与「四阶段原始读数」）；任务文档 §1.2 里那组首版数字保持原样，
+> 由任务文档 §2.3 的新读数取代（§2 已记一句）。
+
 ### 测量方法（可复现）
 
+复现脚本已随本文件提交在 `.docs/investigations/single-pane-flicker-kit/`（worktree 清理后仍能跑）：
+`probe-fyne.ps1`、`measure.ps1`、`analyze-trace.ps1`、`drive.ps1`。
+它们与产生下表读数的那一版仪器同源；差异只有路径解析（按 `go.mod` 找仓库根，
+状态与证据固定写 `<repo>/.dsh-tmp/single-pane-flicker/evidence`），探针补丁锚点未改。
+
 ```pwsh
-# 1) 打补丁的 Fyne（third_party/ 已被 gitignore）：go.mod 临时加
-#    replace fyne.io/fyne/v2 => ./third_party/fyne
-#    补丁点：painter/gl/{painter,texture,draw,trace_diag}.go、driver/glfw/{canvas,loop}.go
-#    输出：CLEAR / PAINTIMG / DRAW / PIX（纹理均值与 alpha0 计数）/ FB（swap 前背缓冲采样）/
-#          FRONT（swap 后前缓冲采样），全部落到 %MVPLAYER_TRACE% 指定的文件
-# 2) 构建：pwsh -File scripts/build-windows-docker.ps1 -SkipTests
-# 3) 驱动与采样（隔离 APPDATA，不碰用户历史）：
-pwsh -File .dsh-tmp/single-pane-flicker/evidence/drive.ps1 -Action launch
-pwsh -File .dsh-tmp/single-pane-flicker/evidence/drive.ps1 -Action click -X 381 -Y 152   # ＋ 打开视频
-pwsh -File .dsh-tmp/single-pane-flicker/evidence/drive.ps1 -Action click -X 796 -Y 810   # Desktop
-pwsh -File .dsh-tmp/single-pane-flicker/evidence/drive.ps1 -Action click -X 727 -Y 665   # mov_bbb.mp4
-pwsh -File .dsh-tmp/single-pane-flicker/evidence/drive.ps1 -Action click -X 1790 -Y 1089 # 打开选中
-pwsh -File .dsh-tmp/single-pane-flicker/evidence/drive.ps1 -Action scan -Seconds 75 -Hz 22 `
-  -ReplayEvery 11.5 -CropTop 152 -CropBottom 84 `
-  -SpikeDir .dsh-tmp/single-pane-flicker/evidence/spikes7 `
-  -Out .dsh-tmp/single-pane-flicker/evidence/scan-final.csv
+# 1) 打点：复制 Fyne 2.8.2 到 third_party/fyne（gitignore）并加 go.mod replace
+pwsh -NoProfile -File .docs/investigations/single-pane-flicker-kit/probe-fyne.ps1
+# 2) 出包（带探针）
+pwsh -NoProfile -File scripts/build-windows-docker.ps1 -SkipTests
+# 3) 跑一个阶段：开 N 个视频 → 22Hz 采样 90s → 关窗；日志与 CSV 落在
+#    <repo>/.dsh-tmp/single-pane-flicker/evidence/
+pwsh -NoProfile -File .docs/investigations/single-pane-flicker-kit/measure.ps1 -Name my-single -Files 1 -Seconds 90
+pwsh -NoProfile -File .docs/investigations/single-pane-flicker-kit/measure.ps1 -Name my-four -Files 4 -Seconds 90
+# 4) 汇总（稳态窗口）
+pwsh -NoProfile -File .docs/investigations/single-pane-flicker-kit/analyze-trace.ps1 `
+  -Trace .dsh-tmp/single-pane-flicker/evidence/trace-my-single.log
+# 5) 还原：git checkout -- go.mod；删 third_party/fyne（探针副本不得进提交）
 ```
 
 环境：Windows 真机，2560×1440 屏 @150%，窗口 1280×800 逻辑（1942×1256 物理，含边框），
@@ -100,20 +107,23 @@ renderLoop (33ms ticker)                     Fyne 主线程
 
 ## 复现工具与留存证据（复审 F1 后补）
 
-四个阶段（修复前/后 × 单路/四路）用同一套仪器测量，工具都在 `.dsh-tmp/single-pane-flicker/`，
-随 worktree 消失；**要复核就按下面三条命令重跑**，不要只看数字。
+四个阶段（修复前/后 × 单路/四路）用同一套仪器测量。仪器本身**随本次提交留在仓库里**
+（`.docs/investigations/single-pane-flicker-kit/`，纯文本，worktree 清理后仍可跑；
+当初产生读数的那一版脚本在 `.dsh-tmp` 里已经随清理消失，kit 是它的泛化版，探针补丁锚点未改）。
 
 | 脚本 | 作用 |
 |---|---|
-| `probe-fyne.ps1` | 把 `fyne.io/fyne/v2@v2.8.2` 从模块缓存复制到 `third_party/fyne`（gitignore），打上 trace 补丁并在 `go.mod` 加 `replace`。每帧往 `%MVPLAYER_TRACE%` 追加：`CLEAR` / `PAINTIMG` / `SKIPIMG` / `DRAW` / `PIX mean=… alpha0=a/n` / `IMGTEX` / `FREETEX` / `FB min=…` / `FRONT min=…`（含义写在脚本头注释里） |
+| `probe-fyne.ps1` | 把 `fyne.io/fyne/v2@v2.8.2` 从模块缓存复制到 `third_party/fyne`（gitignore），打上 9 处 trace 补丁并在 `go.mod` 加 `replace`。每帧往 `%MVPLAYER_TRACE%` 追加：`CLEAR` / `PAINTIMG` / `SKIPIMG` / `DRAW` / `PIX mean=… alpha0=a/n` / `IMGTEX` / `FREETEX` / `FB min=…` / `FRONT min=…`（含义写在脚本头注释里） |
 | `measure.ps1` | 一个阶段：launch → 开 N 个视频（**每一步都用探针日志验证画格数真的涨了**，合成点击偶尔被吞会自动重试）→ 22Hz 扫 90s → 关窗 → 留 `trace-<phase>.log` + `scan-<phase>.csv` |
 | `analyze-trace.ps1` | 把 trace 汇总成稳态窗口下的上传数 / alpha 异常 / 上屏空白帧 |
+| `drive.ps1` | 底层驱动：launch / click / esc / scan / shot / close，状态与隔离 APPDATA 写在 evidence 目录 |
 
 ```pwsh
-pwsh -NoProfile -File .dsh-tmp/single-pane-flicker/probe-fyne.ps1        # 1. 打点
-pwsh -NoProfile -File scripts/build-windows-docker.ps1 -SkipTests        # 2. 出包（带探针）
-pwsh -NoProfile -File .dsh-tmp/single-pane-flicker/measure.ps1 -Name my-single -Files 1 -Seconds 90
-pwsh -NoProfile -File .dsh-tmp/single-pane-flicker/analyze-trace.ps1 -Trace .dsh-tmp/single-pane-flicker/evidence/trace-my-single.log
+pwsh -NoProfile -File .docs/investigations/single-pane-flicker-kit/probe-fyne.ps1      # 1. 打点
+pwsh -NoProfile -File scripts/build-windows-docker.ps1 -SkipTests                      # 2. 出包（带探针）
+pwsh -NoProfile -File .docs/investigations/single-pane-flicker-kit/measure.ps1 -Name my-single -Files 1 -Seconds 90
+pwsh -NoProfile -File .docs/investigations/single-pane-flicker-kit/analyze-trace.ps1 `
+  -Trace .dsh-tmp/single-pane-flicker/evidence/trace-my-single.log
 ```
 
 测量完成后必须还原：`git checkout -- go.mod`、删 `third_party/fyne`（探针副本不得进提交）。

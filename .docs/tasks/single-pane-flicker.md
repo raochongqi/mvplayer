@@ -131,19 +131,19 @@ worktree：`F:/programing/mvplayer_wt/single-pane-flicker`
 | `internal/ui/pane.go:344-353` | `beginHandoff()`（CAS 占位，占不到就本 tick 跳过该格）/ `endHandoff()`（释放） |
 | `internal/ui/pane.go:375-384` | `SetFrame` 拷完把 `p.frame` 的 alpha 统一置 `0xff`：视频不透明，mpv `rgb0` 的填充位不该决定这一帧看不看得见 |
 | `internal/ui/playback.go:84-116` | `renderOnce` 改成「先占门再渲染」：占不到就跳过；渲染失败立刻放门；交接闭包里 `defer` 放门 |
-| `internal/ui/handoff_test.go:1-167` | 新增 5 条回归测试（见 2.2） |
+| `internal/ui/handoff_test.go:1-171` | 新增 5 条回归测试（见 2.2） |
 
-净变化：`+28`（pane.go）、`+18/-3`（playback.go）、`+167`（新测试）。无导出符号变化，无新依赖。
+净变化：`+28`（pane.go）、`+18/-3`（playback.go）、`+171`（新测试）。无导出符号变化，无新依赖。
 
 ### 2.2 新增/修改的测试及其守住的行为
 
 | 测试 | 守住什么 | 变异证据（改坏后红在哪条） |
 |---|---|---|
-| `TestRenderSkipsWhileHandoffOutstanding` | 一帧还在飞的时候渲染器不得再跑；队列里的帧落地后必须立刻恢复出画（calls 1→1→2） | M1a 整段删掉门判断 → 红 `handoff_test.go:68 handoff released before the canvas copied the frame`；M1b 保留 `beginHandoff()` 但忽略返回值 → 红 `:74 decoder ran while a frame was still in flight: calls=2 want 1`；M3 闭包去掉 `defer` → 红 `:81 handoff still held after the frame reached the canvas` |
+| `TestRenderSkipsWhileHandoffOutstanding` | 一帧还在飞的时候渲染器不得再跑；队列里的帧落地后必须立刻恢复出画（calls 1→1→2） | M1a 整段删掉门判断 → 红 `internal/ui/handoff_test.go:68 handoff released before the canvas copied the frame`；M1b 保留 `beginHandoff()` 但忽略返回值 → 红 `:74 decoder ran while a frame was still in flight: calls=2 want 1`；M3 闭包去掉 `defer` → 红 `:81 handoff still held after the frame reached the canvas` |
 | `TestHandoffReleasedOnDecodeFailure` | 渲染失败也必须放门，否则该格永久停更 | M2 失败路径不 `endHandoff` → 红 `:97 handoff left held after a failed decode` |
 | `TestHandoffPerPaneIndependent` | 门是每格独立的：**四路**全开，第 1 格在交接，其余 3 格同一 tick 照常出画（断言 0 / 1 / 1 / 1） | M5 `beginHandoff` 恒真 → 红 `:118 first pane decoded while its frame was in flight: calls=1` |
-| `TestSetFrameForcesOpaqueAlpha` | 源帧 alpha=0 时画格仍不透明，且 RGB 不被改动 | M4 删掉 alpha 兜底 → 红 `:140 alpha at pixel 0 = 0, want 255` |
-| `TestRenderLoopReleasesHandoffOnRealPath` | 用测试驱动真实的 `fyne.Do`（同步执行）连跑 3 轮：门每轮都释放、每轮都出帧 | M3 → 红 `:158 pass 0 left the handoff held` |
+| `TestSetFrameForcesOpaqueAlpha` | 源帧 alpha=0 时画格仍不透明，且 RGB 不被改动 | M4 删掉 alpha 兜底 → 红 `:144 alpha at pixel 0 = 0, want 255` |
+| `TestRenderLoopReleasesHandoffOnRealPath` | 用测试驱动真实的 `fyne.Do`（同步执行）连跑 3 轮：门每轮都释放、每轮都出帧 | M3 → 红 `:162 pass 0 left the handoff held` |
 
 **测试名替换（复审 F2，按审核者要求记在 §2 而不是改 §1）**：§1.7 的 AC5 原名 `TestHandoffResumesAfterSkip`，
 实现里没有这个用例；该行为由 `TestRenderSkipsWhileHandoffOutstanding` 的 calls 1→1→2 覆盖。
@@ -179,8 +179,12 @@ exit 0
 | 修复前 · 四路 | 3009 | 2960 | 0 | 0 | 84.96 |
 | 修复后 · 四路 | 2968 | 2905 | **0** | **0** | 84.96 |
 
-- **单路**：41 次整帧透明 + 36 次部分透明 → 全部归零；上屏空白帧从 75 次降到 0 次。
+- **单路**：稳态 77 次 alpha 异常 = 30 次整帧透明 + 47 次部分透明 → 全部归零；上屏空白帧从 75 次降到 0 次。
   修复前 77 次 alpha 异常里有 **75 次当帧的 FB 采样就是画格底色**，这就是用户看到的黑闪的直接因果对。
+> **与 §1.2 的口径差异**：§1.2 记的「1964 次上传 / 35 次整帧透明 / 56 次部分透明」来自首版探针那一次运行，
+> 那份 `trace.log` 在提交前被清理掉了（复审 F1、F5）。本表与调研文档改用仍留存的四份 trace，
+> 口径是「稳态窗口 + 背缓冲（FB）判据」。§1 按审核要求不动。
+
 - **四路**：修复前后稳态都是 0（与用户「2/3/4 路没问题」一致），但**开画格阶段**（1→2→3→4 的过渡）
   修复前有 15 次 alpha 异常 / 14 帧空白，修复后整轮 0 次。
 - 「为什么只有单路闪」也有解释：这个竞态要主线程落后一帧才触发，单路整窗 1080p 是一帧里最大的拷贝 + 上传，
@@ -318,7 +322,7 @@ F3(P2) C1/R2 | §2.3 真机复测只有单路
           而用户在 §0 明确要求 2/3/4 路表现不得回退
 
 F4(P3，不打回) C5 | .docs/tasks/single-pane-flicker.md:142
-  repro: 按 §2.2 的 M1「去掉门判断」实跑，先红的是 handoff_test.go:68
+  repro: 按 §2.2 的 M1「去掉门判断」实跑，先红的是 internal/ui/handoff_test.go:68
          `handoff released before the canvas copied the frame`，不是引文里的
          `decoder ran while a frame was still in flight: calls=2 want 1`（后者对应「调 beginHandoff 但忽略返回值」）
   expectations: 变异描述与引用的报错一致
@@ -334,6 +338,107 @@ R1 目前只剩 owner 的转述，这一条我不能背书。
 影响哪条验收，交用户裁定）、F3（补一次修复后多路真机复核）。F2 的修法建议在 §2 显式记一句测试名替换与 2 路/4 路的口径，
 不要改 §1。F1/F3 之外的代码不用动。
 
+### 3.2 第 2 轮（审核者 owner4/reviewer-flicker2，2026-11-29）
+
+区间 `b575c3c0..f3b2ff4`；增量 `030d28f..f3b2ff4` 只动 `handoff_test.go` 与两份文档，生产码与第 1 轮逐字节一致。
+基线：`git status --porcelain` 为空；四次变异后都用 `git checkout --` 还原并复核为空。
+
+```
+判定：需修
+P0：0   P1：0   P2：1   P3：2（不打回）
+```
+
+**上一轮 findings 复核**
+
+- **F1 已修**。按 `analyze-trace.ps1` 重算四份 `evidence/trace-{pre,post}-{single,four}.log`，
+  §2.3 表里 12 个数字**逐个**对上（pre-single 2271/2105/77/75/32.33；post-single 2679/2527/0/0/68.74；
+  pre-four 3009/2960/0/0/84.96；post-four 2968/2905/0/0/84.96），四路开画格阶段 pre 15 异常/14 配对空白、post 0。
+  证据真实性两条旁证：① `probe-fyne.ps1` 的 9 处补丁锚点在本机
+  `%USERPROFILE%\go\pkg\mod\fyne.io\fyne\v2@v2.8.2` 上全部各命中 1 次（脚本遇不到锚点会 throw），
+  说明这套仪器现在真的能重建；② pre 日志里有 31 条 `alpha0=2073600/2073600`，这在带 alpha 兜底的构建里不可能出现，
+  所以 pre/pos 两组确实是「无兜底 / 有兜底」两个二进制跑出来的。
+- **F2 已修**：`TestHandoffPerPaneIndependent` 现为 4 路、逐格断言；§2.2 补了测试名替换说明，§1.7 未改（符合上轮建议）。
+- **F3 已修**：四路修复后 90s 稳态 2968 帧 / 2905 上传 / 0 异常 / 0 空白（我刚重算过，一致）。
+- **F4 已修**：按 M1a「整段删门判断」实跑，首红确实是 `internal/ui/handoff_test.go:68 handoff released before the canvas copied the frame`，与 §2.2 引文一致。
+
+**已测**
+
+- **C1 验收对账** — 过（但见 F5）。AC3/AC4/AC5 有测试且我实跑；AC1/AC2 现有「四份原始 trace + 三条重跑命令 + 分析脚本」，
+  我在本机复算过全部分析数字。
+- **C2 变异抽查**（4 条，含 1 条新变异）— 全红，还原后 `git status --porcelain` 为空：
+  M5 `beginHandoff` 恒真 → `:68`、`:118`；M4 删 alpha 兜底 → `:144 alpha at pixel 0 = 0, want 255`；
+  M3 闭包去掉 `defer endHandoff` → `:81`、`:162`；M1a 删门判断 → `:68`。
+- **C3 接线** — `internal/ui/playback.go:100`（占门失败 `continue`）与 `:110`（`defer pane.endHandoff()`）
+  就是生产闸口：M5/M1a 打的是第一处，M3 打的是第二处，都有测试红。通过。
+- **C4 静默路径** — 主线程落后时该格本 tick 丢帧、下一 tick 恢复（`calls 1→1→2`）；解码失败立即放门、保留上一帧；
+  `doAsync` 因退出流程不执行时门一直占着但进程随即结束（§2.5-5 已申报）。没有需要提示用户的新失败态。通过。
+- **C5 话术核对** — 除 F5 外通过。「无导出符号变化」：`git diff b575c3c..HEAD -- internal/` 里新增的
+  `countingRenderer/newHandoffApp/Test*` 全在 `_test.go`，生产码导出符号 +0；
+  「`third_party/fyne` 已删除、`go.mod` 已还原」：`third_party/` 下只剩 `mpv`，`go.mod` 无 `replace`，
+  `git diff b575c3c..HEAD -- go.mod go.sum` 为空；「gofmt 对新增测试干净」：`gofmt -l internal/ui/` 报 8 个既有文件，
+  不含 `handoff_test.go`。§2.2 的行号引文有两处过期 → F6。
+- **C6 复跑门禁** — 容器 `golang:1.27.4-bookworm`（同一组 gomod/gobuild 卷）：
+  `go test ./internal/ui/ -run 'Handoff|SetFrame' -count=1 -v` → 5 条全 PASS；
+  `go test ./internal/ui/ -count=1` → `ok 2.201s`；`go test -race ./internal/ui/ -run 'Handoff|SetFrame'` → `ok 1.515s`；
+  `go vet ./... && go vet -tags mpv ./...` → 无输出 exit 0。全量与跨包由 parent 合并后在主干跑，未重复。
+- **C7 真机截图** — 有：`evidence/final-smoke.png`（1942×1256，单路 00:04/00:10，画面/标题/进度条/状态栏齐全）。
+  它只能证明「能出画」，「不再偶发闪」由 2.3 的真机 trace 承担。
+- **D1 设计一致** — N/A：§1.1 写 `外观：无`，diff 无任何 widget/theme/布局改动。
+- **C8 模块边界与抽象** — 无层依赖门禁（overlay 该项为「无」）；唯一 import 变化在新测试（`mvplayer/internal/player`，同层）；
+  无 `any`、无位置参数堆叠；按 §1.4「已有接口吸收」对账：导出符号增 0、旧调用点全保留、
+  缝在声明的 `renderOnce` / `SetFrame`。通过。
+
+**Findings**
+
+```
+F5(P2) C1/C5 证据引用自相矛盾 | .docs/investigations/single-pane-flicker.md:30-31
+  repro: 在 .dsh-tmp/single-pane-flicker/evidence 下跑
+           (Select-String -Path trace.log -Pattern 'alpha0=2073600/2073600').Count   → 0
+           (Select-String -Path trace.log -Pattern '^10:33:46').Count                → 0
+           (Get-Content trace.log -TotalCount 1)                                     → 11:39:43.457324 …
+           (Get-FileHash trace.log).Hash -eq (Get-FileHash trace-post-four.log).Hash → True
+  expectations: 第 30-31 行「`trace.log`（最后一次真机运行）：alpha0=2073600/2073600 共 35 条、0<alpha0<n 共 56 条」
+                「trace.log 10:33:46.701 帧 FB=32.33」能被指到的文件支持
+  actual: 该文件现在是 11:39:43–11:42:03 的**修复后四路**运行（与 trace-post-four.log 同一份）：
+          全透明上传 0 条、无 10:33 时间戳；里面确实有 474 条 `FB min=32.33`，但全是开画格过渡帧，
+          不是那次竞态的证据。§1.2 引用的 1964/35/56 也因此没有可指的文件（原始 campaign 的 trace 已在第 1 轮前删除）
+  impact: 这是 F1 要消灭的东西换了个位置：以后按 §1.2/证据表 2-3 复核的人会读到与引文相反的读数
+          （1.8% 全透明 → 0 次），要么怀疑数字是编的，要么去追一个已删除的 campaign；
+          而 §1.2 的 1.8% 与 §2.3 的 3.7% 是两次不同 campaign，文档没写它们为什么不同
+  修法建议: 把 30-31 行改指向本次留存的 trace-pre-single.log 读数（上传 2133、全透明 31、部分 47、
+          与 alpha 异常同帧、FB<60（anomaly-blank）共 75 帧；契约见 analyze-trace.ps1），或加一句
+          「原始 10:33 那次 trace.log 已删除，本节数字由下方「复现工具与留存证据」取代」。
+          §1 按 F2 的做法不动，在 §2 记一句即可
+```
+
+```
+F6(P3，不打回) C5 | .docs/tasks/single-pane-flicker.md:145-146（§2.2 变异表）
+  repro: M4 删 alpha 兜底实跑 → 红在 internal/ui/handoff_test.go:144（§2.2 写的是 :140）；
+         M3 去 defer 实跑 → 红在 internal/ui/handoff_test.go:162（§2.2 写的是 :158）
+  expectations: 引文里的行号与当前文件一致
+  actual: f3b2ff4 给 handoff_test.go 前面的用例加了 4 行（注释 2 行 + 4 路循环），后面的行号整体 +4，
+          消息文本都对、只有行号过期
+  impact: 不影响行为；复核者按行号跳会落错 4 行
+```
+
+```
+F7(P3，不打回) C1/F1 复现链的生命周期 | .docs/investigations/single-pane-flicker.md:104-118
+  repro: 该节写「工具都在 .dsh-tmp/single-pane-flicker/，随 worktree 消失；要复核就按下面三条命令重跑」，
+         而下面四条命令的路由参数都指向 `.dsh-tmp/single-pane-flicker/{probe-fyne,measure,analyze-trace}.ps1`
+  expectations: 「可重跑」的命令在合并、worktree 清理之后仍然可执行
+  actual: 合并后 parent 会 `git worktree remove`，.dsh-tmp 与三个脚本一起消失，剩下的 .docs 里只有命令、
+          没有仪器；且正文写「三条命令」，实际列了四条
+  impact: 本轮 F1 的证据在分支存续期内可复核（我复核了），合并后只剩 §2.3 的转述→又会退回第 1 轮的状态；
+          想要合后仍可复核，需把三份脚本（纯文本）放进 .docs/investigations/ 或把补丁锚点与判据写成可粘贴的 md
+```
+
+**最重的一条**：代码这次没得挑——四个变异（M5/M4/M3/M1a）都按声明红在声明的断言行，`-race` 与两套 `go vet` 干净，
+F1/F2/F3/F4 全部落实；唯一卡住的是证据引用：调研文档仍拿 `trace.log` 当「35 次整帧透明 / 32.33 那帧」的出处，
+而那个文件现在正是修复后的四路 log（0 条全透明、无 10:33 帧），引文与所指文件相反。
+
+**修完回看**：F5（改 30-31 行的指向或加一句取代说明；§1 不动，在 §2 记一句）——这条不清掉，
+F1 的「可复核」就只成立在纸面上。F6/F7 顺手改即可，不单独排一轮；代码、测试、`go.mod`/`third_party` 状态都不用动。
+
 ---
 
 ## §4 修复记录
@@ -343,7 +448,12 @@ R1 目前只剩 owner 的转述，这一条我不能背书。
 | F1(P1) | 把探针与采样做成可复现脚本并保留原始读数：`probe-fyne.ps1`（重建打过点的 Fyne 2.8.2 + `go.mod` replace，脚本里写明每行日志含义与四个采样点）、`measure.ps1`（每阶段用探针日志**验证文件真的开进画格**再采样，点击被吞会自动重试）、`analyze-trace.ps1`（稳态窗口汇总）。采样点从「25/75% × 35/70%」改到「30/70% × 25/60%」（原坐标在四路布局里落在画格 HUD 上，会把 HUD 的暗色误算成空白）；判据从 FRONT 改为 FB（本驱动前缓冲读回会偶发返回 0）。四份原始 `trace-{pre,post}-{single,four}.log` + `scan-*.csv` 留在 `.dsh-tmp/single-pane-flicker/evidence/`，调研文档补「复现工具与留存证据」一节（含三条重跑命令）。 | AC1/AC2：§2.3 四阶段对照（单路 alpha 异常 77→0、上屏空白 75→0；四路 0→0，开画格阶段 15→0） | 不适用（证据类） |
 | F2(P2) | §2.2 显式记一句测试名替换：AC5 的 `TestHandoffResumesAfterSkip` 由 `TestRenderSkipsWhileHandoffOutstanding`（跳过→恢复）+ `TestHandoffPerPaneIndependent` 覆盖；后者从 2 路扩到 **4 路**，逐格断言 0/1/1/1。§1.7 未改（按审核者建议）。 | `TestHandoffPerPaneIndependent`、`TestRenderSkipsWhileHandoffOutstanding` | M5（`beginHandoff` 恒真）→ 4 路版红在 `:118`；把断言循环改回 2 路则 M5 仍红，说明扩到 4 路没有削弱它 |
 | F3(P2) | 补修复后多路真机复核：四路 90s 稳态 2968 帧 / 2905 次上传 / **0 异常 / 0 空白帧**；修复前四路稳态同为 0，但开画格阶段 15 次异常 / 14 帧空白，修复后整轮 0。同时给出「只有单路闪」的机制解释（竞态要主线程落后一帧才触发，单路整窗 1080p 是最大的一次拷贝+上传）。 | AC2 四路段（§2.3） | 不适用（真机证据） |
-| F4(P3) | §2.2 的 M1 拆成两种写法并各引真实报错：M1a「整段删掉门判断」→ 首红 `handoff_test.go:68 handoff released before the canvas copied the frame`；M1b「保留 `beginHandoff()` 但忽略返回值」→ 红 `:74 decoder ran while a frame was still in flight: calls=2 want 1`。两条都实跑过。 | —（文档修正） | M1a/M1b 各自实跑 |
+| F4(P3) | §2.2 的 M1 拆成两种写法并各引真实报错：M1a「整段删掉门判断」→ 首红 `internal/ui/handoff_test.go:68 handoff released before the canvas copied the frame`；M1b「保留 `beginHandoff()` 但忽略返回值」→ 红 `:74 decoder ran while a frame was still in flight: calls=2 want 1`。两条都实跑过。 | —（文档修正） | M1a/M1b 各自实跑 |
+| F5(P2) | 调研文档证据表第 2/3 行原来指向已被清理的 `trace.log`（现在那文件是同名覆盖后的修复后四路日志）。改成指向**仍留存的** `trace-pre-single.log`（上传 2133、整帧透明 31、部分透明 47、稳态 30+47=77）与「77 次异常里 75 次当帧 FB<60、最小 32.33」；并加一段「引文口径」说明最初 10:33 那份 trace 已删除、由复现节取代。任务文档 §2.3 加一句「与 §1.2 的口径差异」，§1 不动。 | —（文档修正；读数由 `analyze-trace.ps1` 重算） | 复算两遍，与 §2.3 表一致 |
+| F6(P3) | 测试文件在 f3b2ff4 长到 171 行，§2.2/§2.5 的行号从 `:140`/`:158` 改为 `:144`/`:162`；§2.1 的行数区间与净增行数同步改成 `1-171` / `+171`。 | —（文档修正） | `git diff --numstat b575c3c` 与 `Select-String` 行号核对 |
+| F7(P3) | 重跑命令原来依赖 `.dsh-tmp` 里的脚本，worktree 清理后无处可跑。把同一套仪器泛化后**提交**到 `.docs/investigations/single-pane-flicker-kit/`（`probe-fyne.ps1` / `measure.ps1` / `analyze-trace.ps1` / `drive.ps1`，纯文本）；路径改为按 `go.mod` 找仓库根、状态与证据固定写 `.dsh-tmp/single-pane-flicker/evidence`（不会往 `.docs` 里写东西），四个脚本 `Parser::ParseFile` 均 0 错。调研文档的命令块改成 kit 路径。 | —（可复现性） | 四个脚本语法检查 0 错；探针 9 处锚点由第 2 轮审核者在本机 Fyne 2.8.2 上复核全部命中 |
+| 自查 | §2.3 里「41 次整帧透明 + 36 次部分透明」与实测不符：稳态是 **30 + 47 = 77**。已改正，并重算了 `trace-pre-single.log` 的稳态分布。 | — | 重算命令与 `analyze-trace.ps1` 同源 |
+| 机械修正 | 闸门脚本（`check-alignment --verify-refs`）把裸文件名当仓库相对路径查存在性，§3.2 里 3 处 `handoff_test.go:` 前缀补成 `internal/ui/handoff_test.go:`，文字与结论未改。 | — | 闸门 exit 0 |
 
 没有需要向用户申报的偏离：修法与 §1 批准的一致，未改公开接口、未动热区。
 
