@@ -179,8 +179,8 @@ exit 0
 | 修复前 · 四路 | 3009 | 2960 | 0 | 0 | 84.96 |
 | 修复后 · 四路 | 2968 | 2905 | **0** | **0** | 84.96 |
 
-- **单路**：稳态 77 次 alpha 异常 = 30 次整帧透明 + 47 次部分透明 → 全部归零；上屏空白帧从 75 次降到 0 次。
-  修复前 77 次 alpha 异常里有 **75 次当帧的 FB 采样就是画格底色**，这就是用户看到的黑闪的直接因果对。
+- **单路**：稳态 2105 次上传里 77 次 alpha 异常 = 30 次整帧透明（1.4%）+ 47 次部分透明（2.2%）→ 全部归零；上屏空白帧从 75 次降到 0 次。
+  修复前稳态 77 次 alpha 异常里有 **74 次当帧的 FB 采样就是画格底色**（整轮 78 次里 75 次），这就是用户看到的黑闪的直接因果对。
 > **与 §1.2 的口径差异**：§1.2 记的「1964 次上传 / 35 次整帧透明 / 56 次部分透明」来自首版探针那一次运行，
 > 那份 `trace.log` 在提交前被清理掉了（复审 F1、F5）。本表与调研文档改用仍留存的四份 trace，
 > 口径是「稳态窗口 + 背缓冲（FB）判据」。§1 按审核要求不动。
@@ -439,6 +439,108 @@ F1/F2/F3/F4 全部落实；唯一卡住的是证据引用：调研文档仍拿 `
 **修完回看**：F5（改 30-31 行的指向或加一句取代说明；§1 不动，在 §2 记一句）——这条不清掉，
 F1 的「可复核」就只成立在纸面上。F6/F7 顺手改即可，不单独排一轮；代码、测试、`go.mod`/`third_party` 状态都不用动。
 
+### 3.3 第 3 轮（审核者 owner4/reviewer-flicker2，2026-11-29）
+
+区间 `b575c3c0..f682052`；增量 `f3b2ff4..f682052` 只动 `.docs`（两份文档 + kit 四个 `.ps1`），
+`git diff --stat f3b2ff4..HEAD -- internal/ go.mod go.sum scripts/` 为空，生产码与测试同第 2 轮逐字节一致。
+基线 `git status --porcelain` 为空；变异还原后复核为空。
+
+```
+判定：需修
+P0：0   P1：1   P2：1   P3：1（不打回）
+```
+
+**上一轮 findings 复核**
+
+- **F5 已修**：证据表 30-31 行改指留存的 `trace-pre-single.log`，并加「引文口径（复审 F5 后订正）」；
+  §2.3 加了「与 §1.2 的口径差异」。旧引文「trace.log（最后一次真机运行）」已不存在（搜 0 命中）。改写带进 3 处数字问题 → F9。
+- **F6 已修**：`:140/:158` → `:144/:162`，与文件一致（这两处我连续两轮都实跑过变异）；
+  §2.1 的 `internal/ui/handoff_test.go:1-171` / `+171` 与 `git diff --numstat b575c3c..HEAD -- internal/ui/handoff_test.go`（`171 0`）一致。
+- **F7 部分修**：kit 四脚本已入库（纯文本；`Parser::ParseFile` 4/4 报 0 错；`analyze-trace.ps1` 与产生读数的那份 **SHA 相同**），
+  但驱动侧漏改一处 → F8，文档里那条命令链仍然跑不通。
+- 「机械修正」（给裸文件名补 `internal/ui/` 前缀）已申报；我核过，F5/F6/F7 与 §3.1 的文字、结论都没被改。
+  前缀实际动了 5 处（§3.1 一处、§3.2 三处、§4 的 F4 行一处），§4:456 只写了「§3.2 里 3 处」→ F10。
+
+**已测**
+
+- **C1 验收对账** — 过，但 AC1/AC2 的**重测**入口坏着 → F8。用 `analyze-trace.ps1` 重算 `trace-pre-single.log`：
+  稳态 2271 帧 / 2105 上传 / 77 异常 / 75 空白 / FB 最小 32.33，与 §2.3 表一致；整轮 78 异常、75 配对、76 空白。
+- **C2 变异抽查**（1 条，本轮无代码可新变异）— M5 `beginHandoff` 恒真 → 红 `:68`、`:118`，`git checkout --` 后 status 为空。
+  代码与第 2 轮逐字节一致，故沿用的是同一批测试。
+- **C3 接线** — 未变（`internal/ui/playback.go:100/110`）；M5 仍然红在门判断上。通过。
+- **C4 静默路径** — 未变（丢帧→下一 tick 恢复、解码失败立即放门）。通过。
+- **C5 话术核对** — F8/F9/F10 不过，其余通过：
+  `check-alignment.ps1 .docs/tasks/single-pane-flicker.md -VerifyRefs` 实跑 → `✓ 引用完整：2 条要求全部可追溯 /
+  ✓ 引用目标都存在`，exit 0；kit 四脚本 parser 0 错；`analyze-trace.ps1` 与原版同 hash；
+  `probe-fyne.ps1` 相对原版只多 `Find-Repo`，9 处补丁锚点逐字未变（本机 Fyne 2.8.2 上全部命中）；
+  「不会往 .docs 里写东西」被 F8 推翻。
+- **C6 复跑门禁** — 容器内 `go test ./internal/ui/ -run 'Handoff|SetFrame' -count=1` → ok；
+  `go test ./internal/ui/ -count=1` → `ok 2.441s`。本轮零代码改动，未重复 `-race`/两套 `vet`（上轮已绿，代码未变）。
+- **C7 真机截图** — 本轮无 UI 改动，沿用 `evidence/final-smoke.png`（第 2 轮已看：单路 00:04/00:10 有画面）。
+- **D1 设计一致** — N/A：`外观：无`，本轮零 UI 改动。
+- **C8 模块边界与抽象** — 本轮零代码改动，生产码导出符号仍 +0；kit 是 `.docs` 纯文本，不进任何包。
+
+**Findings**
+
+```
+F8(P1) C1/F7 复现链跑不通：探针日志写 .docs，measure 却读 .dsh-tmp——文档说的「能跑」不成立
+  file: .docs/investigations/single-pane-flicker-kit/drive.ps1:243（与 measure.ps1:48/71 配合）
+  repro: drive.ps1:243 `$trace = Join-Path $here 'trace.log'`（$here = kit 自己的目录），
+         measure.ps1:48 `$log = Join-Path $evidence 'trace.log'`（$evidence = <repo>/.dsh-tmp/single-pane-flicker/evidence），
+         而 measure.ps1:71 的 `Drive -Action launch` 没有传 -WorkDir（drive 的 -WorkDir 只接管 state.json / appdata）。
+         路径算术（本仓实测）：
+           (Join-Path (Resolve-Path .docs/investigations/single-pane-flicker-kit) 'trace.log')
+             → F:\...\.docs\investigations\single-pane-flicker-kit\trace.log   ← drive 让探针写这里
+           (Join-Path (Get-Location) '.dsh-tmp/single-pane-flicker/evidence/trace.log')
+             → F:\...\.dsh-tmp\single-pane-flicker\evidence\trace.log           ← measure 读这里
+         两种后果都实测可推：
+         (a) 本仓现状（evidence/trace.log 是上次四路那份）：把 measure 的 PaneCount 逻辑套上去 → 4，
+             于是 `-Files 1` 一次都不点，scan 完把这份**四路旧日志**复制成 trace-my-single.log，
+             并打印 `phase my-single : panes=4` —— 静默假绿；
+         (b) 干净 worktree：PaneCount 恒 0 → 5 次重试后抛 `could not open file #1 (panes=0)`，
+             且 mvplayer.exe 留在运行状态（throw 路径没有 close）
+  expectations: 文档写「复现脚本已随本文件提交…（worktree 清理后仍能跑）」「状态与证据固定写
+                <repo>/.dsh-tmp/single-pane-flicker/evidence（不会往 .docs 里写东西）」
+  actual: 探针日志固定写到脚本同目录（`.docs/…/trace.log`，被 `*.log` 挡住不会提交，但确实是往 .docs 写运行产物），
+          measure 永远读不到它；文档第 3 步的命令链跑不出任何新读数
+  impact: F7 的目标（合并、worktree 清理后仍能复核 AC1/AC2）没有达成——留下的「可重跑」仪器要么报错、
+          要么在有旧日志的环境里把旧数据当新阶段证据；这正是 F1/F7 要消灭的假绿
+  修法: drive.ps1:243 改 `$trace = Join-Path $WorkDir 'trace.log'`（一行）；顺手把 drive.ps1:9 头注释
+        「state.json next to this script」改成 WorkDir；改完按调研文档第 3 步实跑一次 `-Files 1` 验活
+```
+
+```
+F9(P2) C1/C5 证据表数值口径 | .docs/investigations/single-pane-flicker.md:30-31；.docs/tasks/single-pane-flicker.md:182-183
+  repro: 用 analyze-trace.ps1 同一套解析逐帧重算 trace-pre-single.log（稳态窗口 = 最后一次画格数变化 +30 帧）：
+           稳态 frames=2271 uploads=2105 整帧透明=30 部分=47 异常=77 空白=75 anomaly-blank=74
+           整轮 frames=2301 uploads=2133 整帧透明=31 部分=47 异常=78 anomaly-blank=75 空白=76
+  expectations: 结论句里的百分比与计数同口径，且能由留存日志复算
+  actual: (a) `:30` 结论「3.7% 整帧透明、部分透明同类」——3.7% 是 77/2105 的**异常合计率**
+              （整帧透明只有 30/2105=1.4%，部分 47/2105=2.2%），读成「3.7% 整帧透明」把频率夸大约 2.6 倍，
+              且与同一行的 31/47 自相矛盾；「完全透明 0 条的补集 2055 条」不成句（2055=2133-78，是不透明数）
+          (b) `:31`「77 次 alpha 异常里 75 次当帧 FB min<60」——稳态实测 74；75 是**整轮** 78 次里的配对数
+          (c) `§2.3:182-183` 同样把稳态 77 与整轮 75 配在一起
+  impact: 证据表是 AC1 的去处；口径混用会让复核者按错数复算（我第一遍就被 75 带偏，得逐帧重算才对齐）。
+          结论不变：异常率 3.7%，且绝大多数当帧就看到画格底色
+  修法: `:30` 改「整帧透明 1.4%、部分透明 2.2%（合计 3.7%）」，把「完全透明 0 条的补集 2055 条」改成
+        「不透明 2055 条」；`:31` 与 `§2.3:183` 改「稳态 77 次里 74 次（整轮 78 次里 75 次）」
+```
+
+```
+F10(P3，不打回) C5 附注级不一致
+  - `drive.ps1:9` 头注释仍写「state.json next to this script」，实际已改成 <repo>/.dsh-tmp/...（随 F8 一起改）；
+  - `probe-fyne.ps1:27` 仍写「(see remove-probe.ps1)」，仓库里没有这个脚本（还原步骤只在调研文档里有一句）；
+  - `§4:456`「§3.2 里 3 处」实际是全文件 5 处（§3.1 一处、§3.2 三处、§4 的 F4 行一处）。
+  影响：只是文档检索会落空，不改行为，不单独排一轮。
+```
+
+**最重的一条**：F7 的修复只把仪器搬进了仓库，没把驱动接上——`drive.ps1:243` 仍把探针日志写在自己旁边（`.docs/`），
+而 `measure.ps1:48` 读的是 `.dsh-tmp/.../evidence/trace.log`，文档那条 5 步命令链在干净 worktree 上抛 `panes=0`、
+在有旧日志的环境里把四路旧日志当单路证据复制（假绿）。
+
+**修完回看**：F8（一行改 `$WorkDir` + 按文档第 3 步实跑一次 `-Files 1`，确认 `trace-my-single.log` 是真新日志、
+`panes=1`）与 F9（三处口径）。F10 顺手；代码、测试、`go.mod`/`third_party` 都不用动。
+
 ---
 
 ## §4 修复记录
@@ -453,7 +555,10 @@ F1 的「可复核」就只成立在纸面上。F6/F7 顺手改即可，不单�
 | F6(P3) | 测试文件在 f3b2ff4 长到 171 行，§2.2/§2.5 的行号从 `:140`/`:158` 改为 `:144`/`:162`；§2.1 的行数区间与净增行数同步改成 `1-171` / `+171`。 | —（文档修正） | `git diff --numstat b575c3c` 与 `Select-String` 行号核对 |
 | F7(P3) | 重跑命令原来依赖 `.dsh-tmp` 里的脚本，worktree 清理后无处可跑。把同一套仪器泛化后**提交**到 `.docs/investigations/single-pane-flicker-kit/`（`probe-fyne.ps1` / `measure.ps1` / `analyze-trace.ps1` / `drive.ps1`，纯文本）；路径改为按 `go.mod` 找仓库根、状态与证据固定写 `.dsh-tmp/single-pane-flicker/evidence`（不会往 `.docs` 里写东西），四个脚本 `Parser::ParseFile` 均 0 错。调研文档的命令块改成 kit 路径。 | —（可复现性） | 四个脚本语法检查 0 错；探针 9 处锚点由第 2 轮审核者在本机 Fyne 2.8.2 上复核全部命中 |
 | 自查 | §2.3 里「41 次整帧透明 + 36 次部分透明」与实测不符：稳态是 **30 + 47 = 77**。已改正，并重算了 `trace-pre-single.log` 的稳态分布。 | — | 重算命令与 `analyze-trace.ps1` 同源 |
-| 机械修正 | 闸门脚本（`check-alignment --verify-refs`）把裸文件名当仓库相对路径查存在性，§3.2 里 3 处 `handoff_test.go:` 前缀补成 `internal/ui/handoff_test.go:`，文字与结论未改。 | — | 闸门 exit 0 |
+| F8(P1) | kit 的复现链断在路径上：`drive.ps1:245` 原来把探针日志写到 `$here/trace.log`（= `.docs/.../kit/`），而 `measure.ps1:48` 读 `.dsh-tmp/.../evidence/trace.log`，干净 worktree 上会 5 次重试后抛 `could not open file #1`，本仓现状下还会把旧的四路日志当成新日志（静默假绿）。改成 `$WorkDir`（默认 `.dsh-tmp/single-pane-flicker/evidence`），并把「state.json / 隔离 APPDATA / 探针日志都落在 WorkDir」写进头注释。 | —（可复现性） | 按调研文档第 1–4 步实跑一次：`probe-fyne.ps1` → 出包 → `measure.ps1 -Name kit-e2e -Files 1 -Seconds 45` → `phase kit-e2e : panes=1`、新日志 `trace-kit-e2e.log`（1.95 MB，12:23:34，旧 trace.log 停在 11:42:03）；`analyze-trace.ps1` → 1465 帧 / 1369 上传 / 0 异常 / 0 空白 |
+| F9(P2) | 证据口径三处：① 调研文档把「3.7% 整帧透明」改成「整轮 2133 次上传里整帧透明 31（1.4%）、部分透明 47（2.2%）、不透明 2055（96.3%），稳态 77 次（3.7%）」；② 删掉不成句的「完全透明 0 条的补集」；③「77 次里 75 次当帧 FB<60」改为「稳态 77 次里 74 次（整轮 78 次里 75 次）」，任务文档 §2.3 同步。 | —（文档口径） | 重新统计 `trace-pre-single.log`：整轮 78 异常 / 75 当帧 / 76 空白帧；稳态 77 / 74 / 75 |
+| F10(P3) | `drive.ps1` 头注释补上 WorkDir 与 trace；`probe-fyne.ps1` 里指向不存在的 `remove-probe.ps1` 改成两条显式还原命令；§4「§3.2 里 3 处」改为「全文件 5 处（§3.1 一、§3.2 三、§4 F4 行一）」。 | —（文档修正） | 全文检索 `handoff_test.go:` 前缀 = 5 处 |
+| 机械修正 | 闸门脚本（`check-alignment --verify-refs`）把裸文件名当仓库相对路径查存在性，全文件 7 处裸路径补成仓库相对路径：`handoff_test.go` 的 5 处行号、它的 `1-171` 行区间、`playback.go` 的 100/110 行；只为让闸门能找到文件，文字与结论未改。 | — | 闸门 exit 0 |
 
 没有需要向用户申报的偏离：修法与 §1 批准的一致，未改公开接口、未动热区。
 

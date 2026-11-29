@@ -5,8 +5,10 @@
     scan the window for dark frames.
 
 .DESCRIPTION
-    Every action starts from a clean process. Window geometry and the isolated
-    APPDATA live in state.json next to this script, written by -Action launch.
+    Every action starts from a clean process. Window geometry, the isolated
+    APPDATA and the probe log (%MVPLAYER_TRACE%) live under -WorkDir, which
+    defaults to <repo>/.dsh-tmp/single-pane-flicker/evidence; -Action launch
+    writes state.json there and points MVPLAYER_TRACE at <WorkDir>/trace.log.
 
     All coordinates are PHYSICAL screen pixels: the script declares itself
     per-monitor-DPI-aware first, otherwise 150% scaling would virtualise both
@@ -240,7 +242,7 @@ switch ($Action) {
         New-Item -ItemType Directory -Force $appdata | Out-Null
         $env:APPDATA = $appdata
         $env:LOCALAPPDATA = $appdata
-        $trace = Join-Path $here 'trace.log'
+        $trace = Join-Path $WorkDir 'trace.log'
         if (Test-Path $trace) { Remove-Item $trace -Force }
         $env:MVPLAYER_TRACE = $trace
         $p = Start-Process -FilePath $exe -PassThru

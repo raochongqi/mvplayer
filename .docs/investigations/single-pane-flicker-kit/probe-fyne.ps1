@@ -23,11 +23,15 @@
     layout (1, 2, 3 or 4 panes) they land inside video pixels rather than on a
     pane HUD or a gap, so a single blanked pane shows up as a low minimum.
 
-    third_party/fyne is gitignored: it must never be committed. Revert go.mod and
-    delete the copy before committing (see remove-probe.ps1).
+    third_party/fyne is gitignored: it must never be committed. After measuring,
+    revert go.mod and delete the copy before committing:
+
+        git checkout -- go.mod
+        Remove-Item -Recurse -Force third_party/fyne
 
 .PARAMETER Repo
-    Repository (worktree) root. Defaults to three levels above this script.
+    Repository (worktree) root. Defaults to the nearest directory above this
+    script that contains go.mod.
 #>
 [CmdletBinding()]
 param(

@@ -27,8 +27,8 @@
 | # | 结论 | 等级 | 证据 |
 |---|---|---|---|
 | 1 | shader 丢弃 alpha<0.01 的像素 | 实测 | `third_party/fyne/internal/painter/gl/shaders/simple.frag`（本地打了 trace 补丁的 Fyne 2.8.2 副本） |
-| 2 | 修复前单路：视频纹理 3.7% 整帧透明、部分透明同类 | 实测 | `.dsh-tmp/single-pane-flicker/evidence/trace-pre-single.log`（留存）：上传 2133 次，其中 `alpha0=2073600/2073600` 31 条、`0<alpha0<n` 47 条、完全透明 0 条的补集 2055 条；稳态窗口内对应 30 + 47 = 77 次 |
-| 3 | 透明帧当帧上屏的就是画格底色 | 实测 | `.dsh-tmp/.../evidence/trace-pre-single.log`：77 次 alpha 异常里 **75 次当帧 `FB min < 60`**，最小 32.33（=`#1E2023` 亮度 31.7）；修复后 `trace-post-single.log` 同口径 0/0 |
+| 2 | 修复前单路：约每 20 次纹理上传就有 1 次 alpha 被写坏 | 实测 | `.dsh-tmp/single-pane-flicker/evidence/trace-pre-single.log`（留存）：整轮 2133 次上传——整帧透明 31（1.4%）、部分透明 47（2.2%）、完全不透明 2055（96.3%）；稳态窗口 2105 次上传里 30 + 47 = 77 次异常（3.7%） |
+| 3 | 透明帧当帧上屏的就是画格底色 | 实测 | `.dsh-tmp/.../evidence/trace-pre-single.log`：稳态 77 次 alpha 异常里 **74 次当帧 `FB min < 60`**（整轮 78 次里 75 次），最小 32.33（=`#1E2023` 亮度 31.7）；修复后 `trace-post-single.log` 同口径 0/0 |
 | 4 | 单路连续播放时屏幕抓图可见整块底色 | 实测 | `.dsh-tmp/single-pane-flicker/evidence/spikes7/spike-61810.png`（画面区为纯 `#1E2023`，HUD/标题/进度条都在） |
 | 5 | 竞态位置 | 实测 | `internal/ui/playback.go:94-98`（`vr.RenderFrame` 的返回缓冲交给 `doAsync`）、`internal/player/engine_mpv.go:283-299`（`e.bufs[2]` 轮转 + 补 alpha）、`internal/ui/pane.go:341-360`（`draw.Draw` 从该缓冲拷贝） |
 | 6 | 解码尺寸不是变量 | 实测 | 把 `maxFrameW/H` 临时改为 960×540 重跑 75s：屏幕判据 19 次（原 9~23 次），alpha 异常照旧 |
@@ -127,6 +127,11 @@ pwsh -NoProfile -File .docs/investigations/single-pane-flicker-kit/analyze-trace
 ```
 
 测量完成后必须还原：`git checkout -- go.mod`、删 `third_party/fyne`（探针副本不得进提交）。
+
+**这套 kit 已按上面第 1–4 步端到端实跑过一次**（2026-11-29 12:22–12:23，`-Name kit-e2e -Files 1 -Seconds 45`）：
+`phase kit-e2e : panes=1`，新日志 `trace-kit-e2e.log`（1.95 MB，12:23:34），
+`analyze-trace.ps1` 给出「稳定 1465 帧 / 1369 次上传 / 0 alpha 异常 / 0 空白帧 / fb-min 68.74」——
+与 §2.3 修复后单路的读数一致，说明从提交位置跑出来的仪器与当初那一版等价。
 
 ### 判据为什么是 FB，不是 FRONT，也不是屏幕抓图
 
