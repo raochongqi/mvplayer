@@ -81,6 +81,12 @@ func (a *App) applyHUD(snap []paneSnapshot) {
 
 // renderOnce decodes one frame per open pane and hands each frame to the Fyne
 // goroutine. Separated from the ticker so tests can drive a single pass.
+//
+// The handoff is gated per pane: the renderer only runs while that pane has no
+// frame in flight, so the engine buffer the canvas is copying can never be
+// rewritten under it. A pane whose previous frame has not reached the canvas
+// yet is skipped for this tick — dropping a frame is harmless, reading a buffer
+// mid-decode delivered transparent frames and made the picture vanish.
 func (a *App) renderOnce() {
 	for _, rp := range a.activePanes() {
 		vr, ok := rp.pl.(player.VideoRenderer)
@@ -91,10 +97,19 @@ func (a *App) renderOnce() {
 		if w < 32 || h < 32 {
 			continue
 		}
-		if img, ok := vr.RenderFrame(w, h); ok && img != nil {
-			pane := rp.pane
-			doAsync(func() { pane.SetFrame(img) })
+		if !rp.pane.beginHandoff() {
+			continue
 		}
+		img, ok := vr.RenderFrame(w, h)
+		if !ok || img == nil {
+			rp.pane.endHandoff()
+			continue
+		}
+		pane := rp.pane
+		doAsync(func() {
+			defer pane.endHandoff()
+			pane.SetFrame(img)
+		})
 	}
 }
 

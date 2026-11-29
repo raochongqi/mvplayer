@@ -140,6 +140,15 @@ type Pane struct {
 	frame       *image.RGBA
 	rateSyncing bool
 
+	// handoff is the single-slot gate between the render loop and the canvas.
+	// It is held from "a decode is about to fill the engine buffer" until "the
+	// canvas has copied that frame", so the decoder can never rewrite a buffer
+	// while the copy is reading it. Without it a delayed copy read mpv's raw
+	// rgb0 output (alpha byte 0) and handed the canvas a fully transparent
+	// frame; the painter discards transparent pixels, which left the pane
+	// background on screen — the reported single-video black flash.
+	handoff atomic.Bool
+
 	// frameW/frameH is the pixel size the renderer must produce for this pane:
 	// pane size × canvas scale, capped at 1080p (the GPU upscales the rest). It
 	// is written from the UI thread (stage layout) and read by the render loop.
@@ -332,12 +341,28 @@ func (p *Pane) SetPlaying(playing bool) {
 // Image exposes the frame surface for the renderer.
 func (p *Pane) Image() *canvas.Image { return p.image }
 
+// beginHandoff claims this pane's frame handoff slot. It reports false while
+// the previous frame is still on its way into the canvas: the render loop must
+// then skip the pane for that tick instead of overwriting the buffer the copy
+// is reading.
+func (p *Pane) beginHandoff() bool { return p.handoff.CompareAndSwap(false, true) }
+
+// endHandoff releases the slot: the frame either reached the canvas or the
+// render attempt failed. Every path that claims the slot must release it, or
+// that pane stops updating.
+func (p *Pane) endHandoff() { p.handoff.Store(false) }
+
 // SetFrame paints one decoded video frame.
 //
 // The frame is copied into a per-pane buffer that never changes address or size
 // (until the pane itself is resized): Fyne uploads the pixels on every Refresh,
 // and a brand-new image object each frame made the texture churn, which showed
 // up as flicker on wide panes.
+//
+// Video pixels are always opaque. mpv's rgb0 output leaves the fourth byte at 0
+// and that byte is not picture information; the canvas shader discards pixels
+// whose alpha is near zero, so a transparent frame would blank the whole pane.
+// Forcing alpha here means a torn copy can only ever look wrong, never vanish.
 func (p *Pane) SetFrame(img image.Image) {
 	if img == nil {
 		return
@@ -353,6 +378,9 @@ func (p *Pane) SetFrame(img image.Image) {
 		p.image.Image = p.frame
 	}
 	draw.Draw(p.frame, p.frame.Rect, img, b.Min, draw.Src)
+	for i := 3; i < len(p.frame.Pix); i += 4 {
+		p.frame.Pix[i] = 0xff
+	}
 	if !p.image.Visible() {
 		p.image.Show()
 	}
