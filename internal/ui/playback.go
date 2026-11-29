@@ -100,20 +100,24 @@ func (a *App) renderOnce() {
 		if !rp.pane.beginHandoff() {
 			continue
 		}
+		pane := rp.pane
+		// Sample the generation before decoding. A pane that is unloaded or given
+		// another file while RenderFrame is running would otherwise queue a frame
+		// under the new generation and pass the check below — the exact window a
+		// click can land in.
+		epoch := pane.frameEpoch.Load()
 		img, ok := vr.RenderFrame(w, h)
 		if !ok || img == nil {
-			rp.pane.endHandoff()
+			pane.endHandoff()
 			continue
 		}
-		pane := rp.pane
-		// The frame belongs to the engine buffer, which Close releases. If the
-		// pane is unloaded (or given another file) before the canvas side runs,
-		// copying it would read freed memory, so the generation is checked again
-		// on the Fyne goroutine.
-		epoch := pane.frameEpoch.Load()
 		doAsync(func() {
 			defer pane.endHandoff()
 			if pane.frameEpoch.Load() != epoch {
+				// The pane was unloaded or reused while this frame was in flight.
+				// The frame is a Go slice that survives Close, so this cannot read
+				// freed memory; dropping it only avoids showing the file the pane
+				// no longer holds for one frame.
 				return
 			}
 			pane.SetFrame(img)

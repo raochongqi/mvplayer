@@ -150,11 +150,12 @@ type Pane struct {
 	handoff atomic.Bool
 
 	// frameEpoch counts how often this pane's content was replaced (Clear or
-	// SetFile). The render loop captures it when it queues a frame and the canvas
-	// side re-reads it before copying: a frame that is still in flight when the
-	// pane is unloaded points into the old engine's buffer, which Close has
-	// already released, so copying it would read freed memory (the occasional
-	// crash reported from the field).
+	// SetFile). The render loop samples it before decoding and the canvas side
+	// re-reads it before copying, so a frame that was decoded for a file this
+	// pane no longer holds is dropped instead of painted — one stale frame, and
+	// the pane never shows the previous file once it has been unloaded. (The
+	// decoded pixels themselves are a Go slice, so this is about showing the
+	// right file, not about a read of freed memory.)
 	frameEpoch atomic.Uint64
 
 	// frameW/frameH is the pixel size the renderer must produce for this pane:

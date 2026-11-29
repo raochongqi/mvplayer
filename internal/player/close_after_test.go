@@ -61,17 +61,28 @@ func TestEngineMethodsAfterCloseReturn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new engine: %v", err)
 	}
-	if err := e.Open(writeWav(t)); err != nil {
-		t.Fatalf("open: %v", err)
+	// Open + play so Close tears down a handle that has been driven, and honour
+	// MVPLAYER_SAMPLE when a real container is available. The generated tone is
+	// not something mpv reports a duration for, so the default path does not wait
+	// for a load it would never see (that would just burn gate time silently).
+	file := writeWav(t)
+	if sample := os.Getenv("MVPLAYER_SAMPLE"); sample != "" {
+		file = sample
 	}
-	// Wait until the file is loaded, so the close tears down a live playback
-	// chain rather than an idle handle (that is the shape the app closes).
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) && e.Duration() <= 0 {
-		time.Sleep(20 * time.Millisecond)
+	if err := e.Open(file); err != nil {
+		t.Fatalf("open: %v", err)
 	}
 	_ = e.Play()
 	_, _ = e.RenderFrame(64, 64)
+	if os.Getenv("MVPLAYER_SAMPLE") != "" {
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) && e.Duration() <= 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if e.Duration() <= 0 {
+			t.Fatalf("MVPLAYER_SAMPLE %q never loaded", file)
+		}
+	}
 
 	if err := e.Close(); err != nil {
 		t.Fatalf("close: %v", err)

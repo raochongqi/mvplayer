@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"sync/atomic"
 	"testing"
 
@@ -70,6 +71,60 @@ func TestRemovePaneUnpublishesBeforeClose(t *testing.T) {
 	}
 	if app.countPanes() != 2 {
 		t.Fatalf("countPanes=%d want 2", app.countPanes())
+	}
+}
+
+// unloadDuringRender removes a pane from inside its own decode, which is where a
+// real click can land: the frame is already being produced while the pane goes
+// away.
+type unloadDuringRender struct {
+	*fakeVideo
+	onRender func()
+}
+
+func (u *unloadDuringRender) RenderFrame(w, h int) (image.Image, bool) {
+	if u.onRender != nil {
+		fn := u.onRender
+		u.onRender = nil
+		fn()
+	}
+	return u.fakeVideo.RenderFrame(w, h)
+}
+
+// TestHandoffFrameDroppedWhenPaneUnloadsMidDecode pins the sampling point: the
+// generation is read before decoding, so an unload that happens *during*
+// RenderFrame invalidates the frame. Sampling afterwards left a window where the
+// queued frame carried the new generation and slipped through.
+func TestHandoffFrameDroppedWhenPaneUnloadsMidDecode(t *testing.T) {
+	app, _ := newTestApp(t)
+	var renderer *unloadDuringRender
+	app.SetFactory(func() (player.Player, error) {
+		renderer = &unloadDuringRender{fakeVideo: &fakeVideo{}}
+		return renderer, nil
+	})
+	app.AddFile(testFiles()[0])
+	p := app.panes[0]
+	p.SetFramePixelSize(64, 64)
+
+	var queued []func()
+	old := doAsync
+	doAsync = func(f func()) { queued = append(queued, f) }
+	defer func() { doAsync = old }()
+
+	renderer.onRender = func() { app.removePane(p) }
+
+	app.renderOnce()
+	for _, f := range queued {
+		f()
+	}
+	if p.handoff.Load() {
+		t.Fatal("handoff left held by a pane that was unloaded mid-decode")
+	}
+	if p.frame != nil {
+		t.Fatal("a frame decoded before the unload was painted into the cleared pane")
+	}
+	if p.Path != "" {
+		t.Fatalf("pane still holds a file after the unload: %q", p.Path)
 	}
 }
 
