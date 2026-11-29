@@ -35,6 +35,13 @@ func parseStep(s string) (int, bool) {
 	return v, true
 }
 
+// stepMs converts a seek step from its dropdown unit (whole seconds, what the
+// user picks) to the millisecond unit the player layer takes. It is the single
+// conversion point between the two: anything that turns a step into a seek
+// must call it instead of multiplying on its own (an un-converted step is a
+// thousand times too small and is invisible on screen).
+func stepMs(seconds int) int64 { return int64(seconds) * 1000 }
+
 func clock(ms int64) string {
 	if ms < 0 {
 		ms = 0
