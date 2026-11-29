@@ -103,9 +103,11 @@ func TestHandoffReleasedOnDecodeFailure(t *testing.T) {
 	}
 }
 
-// TestHandoffPerPaneIndependent keeps one slow pane from stalling the others.
+// TestHandoffPerPaneIndependent keeps one slow pane from stalling the others:
+// all four panes are open, one of them has a frame in flight, and the other
+// three must keep decoding in the same tick.
 func TestHandoffPerPaneIndependent(t *testing.T) {
-	app, rs := newHandoffApp(t, 2)
+	app, rs := newHandoffApp(t, 4)
 	if !app.panes[0].beginHandoff() {
 		t.Fatal("could not hold the first pane's slot")
 	}
@@ -115,8 +117,10 @@ func TestHandoffPerPaneIndependent(t *testing.T) {
 	if rs[0].calls != 0 {
 		t.Fatalf("first pane decoded while its frame was in flight: calls=%d", rs[0].calls)
 	}
-	if rs[1].calls != 1 {
-		t.Fatalf("second pane did not decode: calls=%d want 1", rs[1].calls)
+	for i := 1; i < 4; i++ {
+		if rs[i].calls != 1 {
+			t.Fatalf("pane %d did not decode independently: calls=%d want 1", i+1, rs[i].calls)
+		}
 	}
 }
 

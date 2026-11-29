@@ -97,3 +97,53 @@ renderLoop (33ms ticker)                     Fyne 主线程
   要么读应用前缓冲，要么在应用内统计。
 - mpv 侧 `hwdec=auto-safe` 在单路 1080p 下是否额外引入过黑帧，本轮没有观察到独立证据，
   暂不处理。
+
+## 复现工具与留存证据（复审 F1 后补）
+
+四个阶段（修复前/后 × 单路/四路）用同一套仪器测量，工具都在 `.dsh-tmp/single-pane-flicker/`，
+随 worktree 消失；**要复核就按下面三条命令重跑**，不要只看数字。
+
+| 脚本 | 作用 |
+|---|---|
+| `probe-fyne.ps1` | 把 `fyne.io/fyne/v2@v2.8.2` 从模块缓存复制到 `third_party/fyne`（gitignore），打上 trace 补丁并在 `go.mod` 加 `replace`。每帧往 `%MVPLAYER_TRACE%` 追加：`CLEAR` / `PAINTIMG` / `SKIPIMG` / `DRAW` / `PIX mean=… alpha0=a/n` / `IMGTEX` / `FREETEX` / `FB min=…` / `FRONT min=…`（含义写在脚本头注释里） |
+| `measure.ps1` | 一个阶段：launch → 开 N 个视频（**每一步都用探针日志验证画格数真的涨了**，合成点击偶尔被吞会自动重试）→ 22Hz 扫 90s → 关窗 → 留 `trace-<phase>.log` + `scan-<phase>.csv` |
+| `analyze-trace.ps1` | 把 trace 汇总成稳态窗口下的上传数 / alpha 异常 / 上屏空白帧 |
+
+```pwsh
+pwsh -NoProfile -File .dsh-tmp/single-pane-flicker/probe-fyne.ps1        # 1. 打点
+pwsh -NoProfile -File scripts/build-windows-docker.ps1 -SkipTests        # 2. 出包（带探针）
+pwsh -NoProfile -File .dsh-tmp/single-pane-flicker/measure.ps1 -Name my-single -Files 1 -Seconds 90
+pwsh -NoProfile -File .dsh-tmp/single-pane-flicker/analyze-trace.ps1 -Trace .dsh-tmp/single-pane-flicker/evidence/trace-my-single.log
+```
+
+测量完成后必须还原：`git checkout -- go.mod`、删 `third_party/fyne`（探针副本不得进提交）。
+
+### 判据为什么是 FB，不是 FRONT，也不是屏幕抓图
+
+- **屏幕 BitBlt**：修复前 75s 报 23 次「暗帧」，其中 22 次应用前后缓冲里其实有画面（误报率 22/23）；
+  修复后同一判据 0 次。它只能当辅助，不能当验收判据。
+- **FRONT（swap 后前缓冲）**：本驱动上会偶发整块读回 0（`front-reads-zero=5..6` 帧），不能作为
+  「这一帧有没有画面」的判据。
+- **FB（swap 前背缓冲）**：就在 `SwapBuffers` 之前 `glReadPixels`，读到的正是**即将上屏的那一帧**；
+  四个 64×64 采样点取最小值，坐标取画布 30%/70% × 25%/60%——在 1/2/3/4 路布局里都落在画面像素上，
+  不落画格 HUD，也不落中缝。画格底色 `#1E2023` 亮度 31.7，所以 `FB min < 60` 即「至少一格只剩底色」。
+
+### 稳态窗口
+
+开文件会新增画格，新画格在 mpv 出第一帧之前是空的；布局切换（1→2→3→4 路）也会留下过渡空白。
+`analyze-trace.ps1` 从**最后一次画格数变化的 1 秒之后**开始统计，过渡帧不计入。
+
+### 四阶段原始读数（2026-11-29 11:2x–11:4x，同一台机器、同一素材）
+
+| 阶段 | trace | 稳态帧 | 上传 | alpha 异常 | 上屏空白 |
+|---|---|---|---|---|---|
+| pre-single | `evidence/trace-pre-single.log` | 2271 | 2105 | 77 | 75 |
+| post-single | `evidence/trace-post-single.log` | 2679 | 2527 | 0 | 0 |
+| pre-four | `evidence/trace-pre-four.log` | 3009 | 2960 | 0（整轮 15，都在开画格阶段） | 0（整轮 14） |
+| post-four | `evidence/trace-post-four.log` | 2968 | 2905 | 0 | 0 |
+
+### 为什么只有单路会闪
+
+竞态要「主线程落后到下一帧已经写进同一块缓冲」才触发。单路时一帧是整窗 1080p（8.3 MiB 拷贝 + 8.3 MiB
+纹理上传），是四种布局里最大的一次主线程工作；四路时每格 637×357（约 1/9 的量），主线程跟得上，
+实测修复前四路稳态就已经是 0 异常。这与用户「播放 2/3/4 个视频则没有问题」完全对上。

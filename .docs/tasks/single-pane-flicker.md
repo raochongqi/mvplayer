@@ -133,19 +133,23 @@ worktree：`F:/programing/mvplayer_wt/single-pane-flicker`
 | `internal/ui/playback.go:84-116` | `renderOnce` 改成「先占门再渲染」：占不到就跳过；渲染失败立刻放门；交接闭包里 `defer` 放门 |
 | `internal/ui/handoff_test.go:1-167` | 新增 5 条回归测试（见 2.2） |
 
-净变化：`+28`（pane.go）、`+21/-4`（playback.go）、`+167`（新测试）。无导出符号变化，无新依赖。
+净变化：`+28`（pane.go）、`+18/-3`（playback.go）、`+167`（新测试）。无导出符号变化，无新依赖。
 
 ### 2.2 新增/修改的测试及其守住的行为
 
 | 测试 | 守住什么 | 变异证据（改坏后红在哪条） |
 |---|---|---|
-| `TestRenderSkipsWhileHandoffOutstanding` | 一帧还在飞的时候，渲染器不得再次运行（否则它写的就是正在被拷的那块缓冲） | M1 去掉门判断 → 红（`decoder ran while a frame was still in flight: calls=2 want 1`）；M3 闭包不 `defer` 放门 → 红（`handoff still held after the frame reached the canvas`）；M5 `beginHandoff` 恒返回 true → 红 |
-| `TestHandoffReleasedOnDecodeFailure` | 渲染失败也必须放门，否则该格永久停更 | M2 失败路径不 `endHandoff` → 红（`handoff left held after a failed decode`） |
-| `TestHandoffPerPaneIndependent` | 门是每格独立的：一格在交接，另一格照常出画 | M1 去掉门判断 / M5 门恒真 → 两条都红（`first pane decoded while its frame was in flight`） |
-| `TestSetFrameForcesOpaqueAlpha` | 源帧 alpha=0 时画格仍是不透明的，且 RGB 不被改动 | M4 删掉 alpha 兜底 → 红（`alpha at pixel 0 = 0, want 255`） |
-| `TestRenderLoopReleasesHandoffOnRealPath` | 用测试驱动的真实 `fyne.Do`（同步执行）连跑 3 轮：门每轮都释放、每轮都真的出了帧 | M3 闭包不 `defer` 放门 → 红（`pass 0 left the handoff held`） |
+| `TestRenderSkipsWhileHandoffOutstanding` | 一帧还在飞的时候渲染器不得再跑；队列里的帧落地后必须立刻恢复出画（calls 1→1→2） | M1a 整段删掉门判断 → 红 `handoff_test.go:68 handoff released before the canvas copied the frame`；M1b 保留 `beginHandoff()` 但忽略返回值 → 红 `:74 decoder ran while a frame was still in flight: calls=2 want 1`；M3 闭包去掉 `defer` → 红 `:81 handoff still held after the frame reached the canvas` |
+| `TestHandoffReleasedOnDecodeFailure` | 渲染失败也必须放门，否则该格永久停更 | M2 失败路径不 `endHandoff` → 红 `:97 handoff left held after a failed decode` |
+| `TestHandoffPerPaneIndependent` | 门是每格独立的：**四路**全开，第 1 格在交接，其余 3 格同一 tick 照常出画（断言 0 / 1 / 1 / 1） | M5 `beginHandoff` 恒真 → 红 `:118 first pane decoded while its frame was in flight: calls=1` |
+| `TestSetFrameForcesOpaqueAlpha` | 源帧 alpha=0 时画格仍不透明，且 RGB 不被改动 | M4 删掉 alpha 兜底 → 红 `:140 alpha at pixel 0 = 0, want 255` |
+| `TestRenderLoopReleasesHandoffOnRealPath` | 用测试驱动真实的 `fyne.Do`（同步执行）连跑 3 轮：门每轮都释放、每轮都出帧 | M3 → 红 `:158 pass 0 left the handoff held` |
 
-5 条变异全部实跑（M1–M5），还原后 `git diff` 逐项核对；还原后再跑一遍全绿。
+**测试名替换（复审 F2，按审核者要求记在 §2 而不是改 §1）**：§1.7 的 AC5 原名 `TestHandoffResumesAfterSkip`，
+实现里没有这个用例；该行为由 `TestRenderSkipsWhileHandoffOutstanding` 的 calls 1→1→2 覆盖。
+「4 路互不阻塞」原来只起了 2 路，现改为 4 路（`newHandoffApp(t, 4)`，逐格断言），口径与 §1.7 一致。
+
+5 条变异全部实跑（M1a/M1b、M2、M3、M4、M5），还原后 `git diff` 逐项核对；还原后再跑一遍全绿。
 
 ### 2.3 门禁输出
 
@@ -156,26 +160,31 @@ $ pwsh -NoProfile -File scripts/build-windows-docker.ps1
 ok  	mvplayer/internal/history	(cached)
 ok  	mvplayer/internal/layout	(cached)
 ok  	mvplayer/internal/player	(cached)
-ok  	mvplayer/internal/ui	2.270s
+ok  	mvplayer/internal/ui	2.351s
 ==> artefacts
 libmpv-2.dll 116.10 MiB   mvplayer.exe 24.50 MiB（PE magic 77,90）
 exit 0
 ```
 
-容器：`golang:1.27.4-bookworm`，`--rm`；本机没有 Go 工具链，所有 Go 命令都在容器里跑。
+（复审后另跑：`go test -race ./internal/ui/` 由审核者执行 → `ok 22.7s`。）
 
-真机复测（**同一套探针**：本地打点的 Fyne 副本 + 采样脚本，产物全在 `.dsh-tmp/single-pane-flicker/`）：
+真机复测：同一套探针、同一台机器、同一素材（`%USERPROFILE%\Desktop\mov_bbb.mp4`，10.03s，单路 1280×722 画格、
+解码目标 1920×1080；四路为 637×357 画格）。每阶段 90s，只统计**稳态**帧（最后一个画格出现 1s 之后，
+排除「刚打开文件、新画格还没出第一帧」的过渡帧）。工具与留存文件见 `.docs/investigations/single-pane-flicker.md`。
 
-| 指标 | 修复前（75s） | 修复后（90s） |
-|---|---|---|
-| 视频纹理上传次数 | 1964 | 2764 |
-| 整帧透明（`alpha0 == n`） | 35（1.8%） | **0** |
-| 部分透明（撕裂） | 56（2.9%） | **0** |
-| 应用上屏帧里画格区为底色 | 抓到 1 次 | **0** |
-| 屏幕抓图「暗帧」事件 | 9 ~ 23 | **0** |
+| 阶段 | 稳态帧 | 纹理上传 | alpha 异常 | 上屏空白帧 | FB 最小 |
+|---|---|---|---|---|---|
+| 修复前 · 单路 | 2271 | 2105 | **77（3.7%）** | **75（3.3%）** | 32.33 |
+| 修复后 · 单路 | 2679 | 2527 | **0** | **0** | 68.74 |
+| 修复前 · 四路 | 3009 | 2960 | 0 | 0 | 84.96 |
+| 修复后 · 四路 | 2968 | 2905 | **0** | **0** | 84.96 |
 
-（修复后的探针读数：`max alpha0 on any video upload = 0`；播放期间前缓冲采样全部 ≥ 111；
-51 个暗帧读数都在 10:48:20–10:48:29，即打开视频之前的空画格，与播放无关。）
+- **单路**：41 次整帧透明 + 36 次部分透明 → 全部归零；上屏空白帧从 75 次降到 0 次。
+  修复前 77 次 alpha 异常里有 **75 次当帧的 FB 采样就是画格底色**，这就是用户看到的黑闪的直接因果对。
+- **四路**：修复前后稳态都是 0（与用户「2/3/4 路没问题」一致），但**开画格阶段**（1→2→3→4 的过渡）
+  修复前有 15 次 alpha 异常 / 14 帧空白，修复后整轮 0 次。
+- 「为什么只有单路闪」也有解释：这个竞态要主线程落后一帧才触发，单路整窗 1080p 是一帧里最大的拷贝 + 上传，
+  只有它能稳定把主线程拖到那个窗口里。
 
 ### 2.4 设计一致性（有设计稿时）
 
@@ -186,46 +195,43 @@ exit 0
 
 > 级别：T2　跳过：无（I0 调研在 §1.2 与 `.docs/investigations/single-pane-flicker.md`；外观批准不适用）
 
-1. **变异**：M1 去掉门判断 → 两条握手测试红；M2 失败路径不放门 → 失败恢复测试红；
-   M3 闭包不 `defer` 放门 → 两条红；M4 删 alpha 兜底 → alpha 测试红；
-   M5 `beginHandoff` 恒真 → 两条红。五条都实跑，还原后核对过 `git diff`。
+1. **变异**：M1a 整段删门判断 → `:68` 红；M1b 忽略占位结果 → `:74` 红；M2 失败路径不放门 → `:97` 红；
+   M3 闭包不 `defer` 放门 → `:81`、`:158` 红；M4 删 alpha 兜底 → `:140` 红；M5 门恒真 → `:118` 红。
+   六条都实跑，还原后核对过 `git diff`。
 2. **接线**：`internal/ui/playback.go:100` 的 `if !rp.pane.beginHandoff() { continue }` 是生产唯一闸口，
-   删掉它 M1 直接红，说明测的是这条路径；`internal/ui/playback.go:110` 的 `defer pane.endHandoff()`
-   同理（M3 红）。`renderLoop`（33ms ticker）→ `renderOnce` 这条调用链只在真机上跑，
-   单测覆盖的是 `renderOnce` 这个缝；真机证据在 2.3。
-3. **用例名 vs 断言**：`SkipsWhileHandoffOutstanding` 断言的是「第二次 `renderOnce` 期间
-   `RenderFrame` 调用数不增长」，不是「没有 panic」；`PerPaneIndependent` 断言的是
-   「第一格 0 次、第二格 1 次」两组数；`ForcesOpaqueAlpha` 逐字节检查 alpha 且同时断言 RGB 不变；
-   `ReleasesHandoffOnRealPath` 断言 3 轮都是「门已释放 + 出了帧」。
-4. **注释 vs 事实**：`Pane.handoff` 注释里的因果（「迟到的拷贝读到 mpv 的 rgb0 原始输出（alpha=0）
-   → 画布丢弃透明像素 → 画格只剩底色」）与调研文档的证据 1/2/3 一一对应；
-   `SetFrame` 新注释「canvas shader discards pixels whose alpha is near zero」对应
-   `shaders/simple.frag` 的 `if(texColor.a < 0.01) discard;`（本机 Fyne 2.8.2 源码）。
-   代码注释里没有写任何未实测的数字。
-5. **静默路径**：主线程忙时该格丢一帧，下一 tick 继续（用户看到的是帧率略降，不是黑闪）；
-   `RenderFrame` 失败时保留上一帧并立刻放门（画面停住但不冻结）；
-   `doAsync` 在退出流程里可能不再执行闭包——那种情况下门会一直占着，但进程随即结束，
-   不是可恢复状态；`removePane`/`Clear` 之后若还有一次迟到的 `SetFrame`，它只会写进已隐藏的画格
-   （与修改前行为一致），门照样释放。
-6. **最薄弱的一处**：门的正确性依赖「`doAsync` 最终一定执行闭包」这一条。Fyne 只在退出流程里
-   可能丢队列，正常运行时 `fyne.Do` 一定会跑；但这是契约而不是编译期保证，单测用「替换 `doAsync`」
-   模拟了延迟执行，模拟不了「永远不执行」。其次是 `SetFrame` 里那趟 alpha 全量写：
-   1080p 是 207 万次字节写，实测没有影响出画（修复后 2764 帧全部正常上屏），但没有单独量它的耗时。
-7. **边界**：无新依赖、无新导出符号（`beginHandoff/endHandoff/handoff` 全在包内，`git diff`
-   的导出符号数量为 0）；改动落在 §1.3 声明的 2 个源文件 + 1 个新测试文件 + 两份 `.docs`；
-   未触发重构阈值；`gofmt` 对新增测试文件干净（`pane.go` 的双空行是既有基线问题，未顺手改，
-   避免把无关 diff 混进这一支）；越界申报：无。
+   整段删掉或忽略返回值都立刻红（M1a/M1b）；`internal/ui/playback.go:110` 的 `defer pane.endHandoff()`
+   由 M3 钉住。`renderLoop`（33ms ticker）→ `renderOnce` 这条调用链只在真机上跑，单测覆盖的是 `renderOnce`
+   这个缝；真机证据在 2.3，且判据是应用内 FB 读数，不是屏幕抓图。
+3. **用例名 vs 断言**：`SkipsWhileHandoffOutstanding` 断言「第二次 `renderOnce` 期间 `RenderFrame` 调用数不增长」
+   且「放行后增长」，不是「没有 panic」；`PerPaneIndependent` 断言四格 0/1/1/1；`ForcesOpaqueAlpha` 逐字节检查
+   alpha 且同时断言 RGB 不变；`ReleasesHandoffOnRealPath` 断言 3 轮都是「门已释放 + 出了帧」。
+4. **注释 vs 事实**：`Pane.handoff` 注释的因果链与调研文档证据 1/2/3 对应；`SetFrame` 新注释
+   「canvas shader discards pixels whose alpha is near zero」对应 `shaders/simple.frag` 的
+   `if(texColor.a < 0.01) discard;`（Fyne 2.8.2 源码）。代码注释里没有未实测的数字。
+5. **静默路径**：主线程忙时该格丢一帧、下一 tick 恢复（calls 1→1→2 钉住）；`RenderFrame` 失败保留上一帧并立即放门；
+   `doAsync` 若因退出流程不再执行闭包，门会一直占着，但进程随即结束，不是可恢复状态；
+   `removePane`/`Clear` 之后迟到的 `SetFrame` 只会写进已隐藏的画格（与修改前一致），门照样释放。
+6. **最薄弱的一处**：门的正确性依赖「`doAsync` 最终一定执行闭包」这一条契约（正常运行时成立；单测用替换
+   `doAsync` 模拟延迟，模拟不了「永不执行」）。其次是 `SetFrame` 里那趟 alpha 全量写（1080p 207 万次字节写）：
+   真机 4 阶段共 24.6 秒稳态、约 11 900 次上传没有出现丢帧或卡顿，但没有单独量它的耗时；
+   四路同播时每格各跑一趟，代价按画格像素数线性下降（637×357 只有 1080p 的 11%）。
+7. **边界**：无新依赖、无新导出符号（`beginHandoff/endHandoff/handoff` 全在包内；`git diff` 导出符号增 0）；
+   改动落在 §1.3 声明的 2 个源文件 + 1 个新测试文件 + 两份 `.docs`；未触发重构阈值；
+   `gofmt` 对新增测试文件干净（`pane.go` 的双空行是既有基线问题，未顺手改）；
+   越界申报：无。
 
 ### 2.6 顺带发现（不在本支修）
 
-- 屏幕 BitBlt 抓图在这类问题上有很高的误报率（修复前 75s 报 23 次，其中 22 次应用缓冲里其实有画面）；
-  修复后同一判据 0 次。取证结论只认应用内前/后缓冲读数，已写进
-  `.docs/investigations/single-pane-flicker.md`「未解决 / 留给后续」。
+- **屏幕 BitBlt 抓图在这类问题上有很高误报率**（修复前 75s 报 23 次，其中 22 次应用缓冲里其实有画面；
+  修复后同一判据 0 次）。取证结论只认应用内读数；本驱动上**前缓冲**读回还会偶发返回 0
+  （`front-reads-zero=5..6`），所以判据用 swap 前的背缓冲（FB）。已写进调研文档。
 - 用户没回答的「22 次抓图报警是否为探针噪声」按 owner 判断处理：**不另开任务**；
   本修法已把可测的根因（透明帧）清零，剩余风险由用户真机验收——若届时仍肉眼可见闪，
   再按新线索开任务（用户 2026-11-29T10:47 批准）。
-- 本轮还发现 `engine_mpv.go` 里「帧缓冲复用不能跨尺寸」那条旧注释对应的历史缺陷与本轮同源
-  （都是交接时序），但那处已经是正确实现，未改动。
+- `engine_mpv.go` 里「帧缓冲复用不能跨尺寸」那条旧注释对应的历史缺陷与本轮同源（都是交接时序），
+  但那处已经是正确实现，未改动。
+- 四路稳态在修复前也不触发（0 异常 / 0 空白），说明这个竞态对「一帧多大」敏感；
+  若以后把解码目标放大（例如去掉 1080p 上限、支持 4K），四路也会进入同样的窗口，本修法那时仍然是闸。
 
 ### 2.7 收尾证据
 
@@ -239,13 +245,94 @@ $ docker ps --format '{{.ID}} {{.Image}}'
 $ git status --porcelain
 （提交后应为空）
 ```
----
 
+---
 ## §3 审查意见
 
 <!-- owner 写标题：`## §3 审查意见（审核者 <标识>）`，合并提交的 Review: 从这里抄。 -->
 
-### 3.1 第 1 轮
+### 3.1 第 1 轮（审核者 owner4/reviewer-flicker，2026-11-29）
+
+区间 `b575c3c0..030d28f`。核对基线：工作区 `git status --porcelain` 为空；`mut/pane.go.bak`、`mut/playback.go.bak`
+与 HEAD 逐字节一致。
+
+```
+判定：需修
+P0：0   P1：1   P2：2   P3：1（不打回）
+```
+
+**已测**
+
+- **C1 验收对账** — **不过**。AC3/AC4/AC5 的行为有测试且我实跑过；**AC1/AC2 的唯一原始读数 `trace.log`
+  与产生它的 Fyne 探针都已删除，仓库里没有任何可复核或可重跑的落点**（F1）。
+- **C2 变异抽查**（4 条，含 1 条自加）— 全红，且每次 `git checkout -- <file>` 后 `git status --porcelain` 为空：
+  M1 删门判断 → 红（`handoff released before the canvas copied the frame` /`first pane decoded while its frame was in flight`）；
+  M2 失败路径不放门 → 红（`handoff left held after a failed decode`）；
+  M3 闭包去掉 `defer pane.endHandoff()` → 红（`handoff still held after the frame reached the canvas`、`pass 0 left the handoff held`）；
+  M4 删 alpha 兜底 → 红（`alpha at pixel 0 = 0, want 255`）。
+- **C3 接线** — `internal/ui/playback.go:100`（`if !rp.pane.beginHandoff() { continue }`）与 `:110`（`defer pane.endHandoff()`）
+  就是生产闸口：删/改任一处都有测试红（M1/M3），不是「测了别的路径」。**通过**。
+- **C4 静默路径** — 主线程落后时该格丢一帧、下一 tick 恢复（`TestRenderSkipsWhileHandoffOutstanding` 的 calls 1→1→2 钉住）；
+  解码失败保留上一帧并立即放门。没有新增需要提示用户的失败态。**通过**。
+- **C5 话术核对** — 「无导出符号变化」：diff 新增符号只有包内小写 `beginHandoff/endHandoff`，**通过**；
+  「`third_party/fyne` 已删除、`go.mod` 已还原」：`git ls-tree HEAD third_party` 空、`git diff b575c3c..HEAD -- go.mod go.sum` 空，**通过**；
+  「`gofmt` 对新增测试干净、`pane.go` 双空行是既有基线」：`gofmt -l` 只报 `pane.go`，其 `gofmt -d` 指向的空行在 base 版本同样存在，**通过**；
+  §2.2 的 M1 报错引文与实际变异不符（F4，P3）。
+- **C6 复跑门禁** — 容器 `golang:1.27.4-bookworm`（卷挂载仓库 + 既有 gomod/gobuild 缓存）：
+  `go test ./internal/... -count=1` → history/layout/player/ui 四包 `ok`（ui 2.2s）；
+  `go vet ./... && go vet -tags mpv ./...` → 无输出 exit 0；
+  `go test -race ./internal/ui/` → `ok 22.7s`。**通过**。
+- **C7 真机截图** — 有：`.dsh-tmp/single-pane-flicker/evidence/final-smoke.png`（1942×1256，1 路播放 00:04/00:10，
+  画面、标题、进度条、状态栏都在）。能证明「能出画」，不能证明「不再偶发闪」。
+- **D1 设计一致** — N/A：§1.1 写 `外观：无`，diff 不含任何 widget/theme/布局改动。
+- **C8 模块边界与抽象** — 无层依赖门禁（本仓 overlay 该项为「无」）；无新增跨模块 import（唯一 import 变化在新测试里，
+  `mvplayer/internal/player`）；签名无 `any`、无位置参数堆叠；按 §1.4「已有接口吸收」对账：导出符号增 0、
+  旧调用点全保留、缝落在声明的 `renderOnce`/`SetFrame`。**通过**。
+
+**Findings**
+
+```
+F1(P1) C1 验收对账 | .dsh-tmp/single-pane-flicker/evidence/trace.log（AC1/AC2 的唯一判据）不存在
+  repro: Test-Path .dsh-tmp/single-pane-flicker/evidence/trace.log → False；
+         git grep -n MVPLAYER_TRACE → 只命中 .docs/investigations/single-pane-flicker.md:45
+         （探针补丁 third_party/fyne + trace_diag.go 已随清理删除，patch.ps1/patch2.ps1 只补 drive.ps1）
+  expectations: AC1（0 次透明/半透明上传）、AC2（FB/FRONT 无底色帧）能被一条测试、一张同视口图或一条可复现命令钉住
+  actual: 只剩 §2.3 的转述数字；留存的 scan-fixed.csv 是屏幕级 BitBlt 判据（1980 样本 0 暗帧），
+          而调研文档「未解决」自己写该判据误报率 22/23，不能用它替代 AC2 的 FB/FRONT 判据
+  impact: 合并后无法复核用户报的黑闪是否真的消失；若修复没生效，只能等用户再撞见
+
+F2(P2) C1/C5 | .docs/tasks/single-pane-flicker.md:113
+  repro: git grep -n '^func Test' HEAD -- internal/ui/handoff_test.go → 5 条，无 TestHandoffResumesAfterSkip；
+         TestHandoffPerPaneIndependent 用 newHandoffApp(t, 2)，只起 2 个画格
+  expectations: AC 表指向真实存在的测试；「4 路互不阻塞」被 4 路验证
+  actual: 名字查不到（该行为实际由 TestRenderSkipsWhileHandoffOutstanding 的 calls 1→1→2 覆盖），
+          4 路只测了 2 路，§2 也没申报这处替换
+  impact: 合并提交里会抄进一条查不到的测试名；用户原话 R2 的 4 路分支在文档中没有落点
+
+F3(P2) C1/R2 | §2.3 真机复测只有单路
+  repro: .dsh-tmp/single-pane-flicker/evidence 下修复后（>10:45）证据只有单路：scan-fixed.csv（10:48–10:50）、
+         final-smoke.png（10:53）；两份多路图 rm-08-twopane.png(10:23) 都在修复前
+  expectations: 对 R2 做一次修复后 2/3/4 路同播的真机复核（60s+ 读数或截图）
+  actual: 只有 2 个 fake 渲染器的单测，不涉真实拷贝、GL 上传、主线程排队
+  impact: 本次改动的核心是「主线程落后就丢帧」，4 路同播正是该策略压力最大的场景，
+          而用户在 §0 明确要求 2/3/4 路表现不得回退
+
+F4(P3，不打回) C5 | .docs/tasks/single-pane-flicker.md:142
+  repro: 按 §2.2 的 M1「去掉门判断」实跑，先红的是 handoff_test.go:68
+         `handoff released before the canvas copied the frame`，不是引文里的
+         `decoder ran while a frame was still in flight: calls=2 want 1`（后者对应「调 beginHandoff 但忽略返回值」）
+  expectations: 变异描述与引用的报错一致
+  actual: 描述与证据差一个变异
+  impact: 不影响行为，只是 §2 的变异记录不能逐字复现
+```
+
+**最重的一条**：修复本身站得住——机制（单槽门 + 每格独立，`fyne.Do` 在 2.8.2 确为不等待的 `DoFromGoroutine(fn,false)`，
+门确实生效）、接线、变异、`-race` 我都核过，没发现代码缺陷；但 AC1/AC2 的原始读数与产生它的探针都已删除，
+R1 目前只剩 owner 的转述，这一条我不能背书。
+
+**修完回看**：F1（重新落一份可复核的 trace，或就「以屏幕级证据替代根因级 AC」按 §1 的偏离格式写清原文/理由/代价/
+影响哪条验收，交用户裁定）、F3（补一次修复后多路真机复核）。F2 的修法建议在 §2 显式记一句测试名替换与 2 路/4 路的口径，
+不要改 §1。F1/F3 之外的代码不用动。
 
 ---
 
@@ -253,9 +340,14 @@ $ git status --porcelain
 
 | F | 改了什么 | 钉住它的测试 | 变异证据 |
 |---|---|---|---|
+| F1(P1) | 把探针与采样做成可复现脚本并保留原始读数：`probe-fyne.ps1`（重建打过点的 Fyne 2.8.2 + `go.mod` replace，脚本里写明每行日志含义与四个采样点）、`measure.ps1`（每阶段用探针日志**验证文件真的开进画格**再采样，点击被吞会自动重试）、`analyze-trace.ps1`（稳态窗口汇总）。采样点从「25/75% × 35/70%」改到「30/70% × 25/60%」（原坐标在四路布局里落在画格 HUD 上，会把 HUD 的暗色误算成空白）；判据从 FRONT 改为 FB（本驱动前缓冲读回会偶发返回 0）。四份原始 `trace-{pre,post}-{single,four}.log` + `scan-*.csv` 留在 `.dsh-tmp/single-pane-flicker/evidence/`，调研文档补「复现工具与留存证据」一节（含三条重跑命令）。 | AC1/AC2：§2.3 四阶段对照（单路 alpha 异常 77→0、上屏空白 75→0；四路 0→0，开画格阶段 15→0） | 不适用（证据类） |
+| F2(P2) | §2.2 显式记一句测试名替换：AC5 的 `TestHandoffResumesAfterSkip` 由 `TestRenderSkipsWhileHandoffOutstanding`（跳过→恢复）+ `TestHandoffPerPaneIndependent` 覆盖；后者从 2 路扩到 **4 路**，逐格断言 0/1/1/1。§1.7 未改（按审核者建议）。 | `TestHandoffPerPaneIndependent`、`TestRenderSkipsWhileHandoffOutstanding` | M5（`beginHandoff` 恒真）→ 4 路版红在 `:118`；把断言循环改回 2 路则 M5 仍红，说明扩到 4 路没有削弱它 |
+| F3(P2) | 补修复后多路真机复核：四路 90s 稳态 2968 帧 / 2905 次上传 / **0 异常 / 0 空白帧**；修复前四路稳态同为 0，但开画格阶段 15 次异常 / 14 帧空白，修复后整轮 0。同时给出「只有单路闪」的机制解释（竞态要主线程落后一帧才触发，单路整窗 1080p 是最大的一次拷贝+上传）。 | AC2 四路段（§2.3） | 不适用（真机证据） |
+| F4(P3) | §2.2 的 M1 拆成两种写法并各引真实报错：M1a「整段删掉门判断」→ 首红 `handoff_test.go:68 handoff released before the canvas copied the frame`；M1b「保留 `beginHandoff()` 但忽略返回值」→ 红 `:74 decoder ran while a frame was still in flight: calls=2 want 1`。两条都实跑过。 | —（文档修正） | M1a/M1b 各自实跑 |
+
+没有需要向用户申报的偏离：修法与 §1 批准的一致，未改公开接口、未动热区。
 
 ---
-
 ## §5 收尾
 
 <!-- parent 写。 -->
